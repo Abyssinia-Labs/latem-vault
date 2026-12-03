@@ -20,8 +20,7 @@ pub(crate) fn to_stderr(default: &str) {
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::{EnvFilter, Layer, fmt};
 
-    let variable = log_variable(|name| std::env::var_os(name).is_some());
-    let (filter, quiet) = match EnvFilter::try_from_env(variable) {
+    let (filter, quiet) = match EnvFilter::try_from_env("PINKVAULT_LOG") {
         Ok(filter) => (filter, false),
         Err(_) => (EnvFilter::new(default), true),
     };
@@ -35,15 +34,6 @@ pub(crate) fn to_stderr(default: &str) {
         // Starts mDNS again when it stops, whatever PINKVAULT_LOG leaves out (service.md).
         .with(pinkvault_net::discovery_watch())
         .init();
-}
-
-/// The log's variable: `PINKVAULT_LOG`, or else the first of its old names that `is_set`, 0.6's
-/// and then openvault's, still read for one release.
-fn log_variable(is_set: impl Fn(&str) -> bool) -> &'static str {
-    ["PINKVAULT_LOG", "LATEM_VAULT_LOG", "OPENVAULT_LOG"]
-        .into_iter()
-        .find(|name| is_set(name))
-        .unwrap_or("PINKVAULT_LOG")
 }
 
 /// Leaves out iroh-relay's error for each HTTPS connection that failed, when `quiet`. On a
@@ -95,21 +85,6 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
-
-    #[test]
-    fn the_old_log_variables_are_still_read() {
-        let set = |names: &'static [&'static str]| move |name: &str| names.contains(&name);
-        assert_eq!(log_variable(set(&[])), "PINKVAULT_LOG");
-        assert_eq!(log_variable(set(&["OPENVAULT_LOG"])), "OPENVAULT_LOG");
-        assert_eq!(
-            log_variable(set(&["OPENVAULT_LOG", "LATEM_VAULT_LOG"])),
-            "LATEM_VAULT_LOG"
-        );
-        assert_eq!(
-            log_variable(set(&["OPENVAULT_LOG", "LATEM_VAULT_LOG", "PINKVAULT_LOG"])),
-            "PINKVAULT_LOG"
-        );
-    }
 
     struct Count(Arc<AtomicUsize>);
 

@@ -2044,27 +2044,16 @@ fn hints_name_the_command_as_typed() {
         assert!(ok && text.starts_with("pinkvault "), "{text}");
     }
 
-    // The old names, which the tap links for one release, say so first, then name pinkvault.
-    for old in ["latem-vault", "openvault"] {
-        let notice = format!(
-            "`{old}` is now `pinkvault`, and `pink` for short. The old name works until the next \
-             release.\n"
-        );
-        let (ok, _, text) = run(old, &["list", "latem"]);
-        assert!(!ok);
-        let rest = text
-            .strip_prefix(&notice)
-            .unwrap_or_else(|| panic!("{text}"));
-        assert!(
-            rest.starts_with("pinkvault: no vault in ")
-                && rest.contains("run `pinkvault init` to make one"),
-            "{text}"
-        );
-        let (ok, help, text) = run(old, &["--help"]);
-        assert!(ok && text == notice, "{text}");
-        assert!(help.contains("Usage: pinkvault <COMMAND>"), "{help}");
-        // latem reads the version from stdout, which the notice stays out of.
-        let (ok, version, _) = run(old, &["--version"]);
-        assert!(ok && version.starts_with("pinkvault "), "{version}");
-    }
+    // Any other name, such as a copy renamed by hand, is `pinkvault` in hints and help, with
+    // nothing more said.
+    let (ok, _, text) = run("my-vault", &["list", "latem"]);
+    assert!(!ok);
+    assert!(
+        text.starts_with("pinkvault: no vault in ")
+            && text.contains("run `pinkvault init` to make one"),
+        "{text}"
+    );
+    let (ok, help, text) = run("my-vault", &["--help"]);
+    assert!(ok && text.is_empty(), "{text}");
+    assert!(help.contains("Usage: pinkvault <COMMAND>"), "{help}");
 }

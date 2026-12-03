@@ -3,8 +3,8 @@
 //! Everything for this device lives in one directory, `~/.pinkvault` unless `PINKVAULT_HOME`
 //! names another: the key file (`keys`), the vault database (`vault.db`) and, while
 //! `pinkvault service` runs, its socket (`service.sock`). Commands go through the service when
-//! it runs, and open the vault themselves otherwise. In 0.6 the directory was `~/.latem-vault`, and
-//! before that `~/.openvault`; the first run moves it (migrate.rs).
+//! it runs, and open the vault themselves otherwise. Before 0.7 the directory had other names,
+//! which 0.8 no longer moves (old_home.rs).
 
 mod files;
 #[cfg(feature = "coordinator")]
@@ -14,8 +14,8 @@ mod keys;
 mod log;
 #[cfg(unix)]
 mod login;
-mod migrate;
 mod name;
+mod old_home;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -321,9 +321,6 @@ enum KeysArg {
 }
 
 fn main() -> ExitCode {
-    if let Some(notice) = name::old_name_notice() {
-        eprintln!("{notice}");
-    }
     let matches = name::command(Cli::command()).get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     match dispatch(cli.command) {
@@ -337,7 +334,7 @@ fn main() -> ExitCode {
 
 fn dispatch(command: Command) -> Result<ExitCode> {
     match &command {
-        // They look for the vault themselves: install moves it once the old names' services stop.
+        // They look for the vault themselves.
         #[cfg(unix)]
         Command::Service {
             action: Some(ServiceAction::Install),
@@ -490,9 +487,9 @@ fn backend(keys: Option<KeysArg>) -> Backend {
 struct Home(PathBuf);
 
 impl Home {
-    /// The vault directory, moved from where it was before 0.7 first if it can be.
+    /// The vault directory, unless it's still where it was before 0.7.
     fn locate() -> Result<Self> {
-        migrate::locate().map(Self)
+        old_home::locate().map(Self)
     }
 
     fn keys(&self) -> PathBuf {

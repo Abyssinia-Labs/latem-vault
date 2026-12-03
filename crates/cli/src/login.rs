@@ -1,10 +1,6 @@
 //! `pinkvault service install | uninstall | status`: having the operating system start the
 //! service at login (service.md, starting at login). A LaunchAgent on macOS and a systemd user
 //! unit on Linux, each running `pinkvault service` from this binary.
-//!
-//! Before 0.7 they had latem vault's names, and before 0.6 openvault's ([`OLD_LABELS`],
-//! [`OLD_UNITS`]). `install` and `uninstall` remove those definitions too, so two don't start two
-//! services for one vault.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -17,20 +13,14 @@ use anyhow::{Context, Result, bail};
 use pinkvault_keystore::Backend;
 use pinkvault_service::SOCKET;
 use pinkvault_service::api::{Request, Response};
-use pinkvault_service::home::{self, HOME_VAR, Location, OLD_HOME_VARS};
+use pinkvault_service::home::HOME_VAR;
 
-#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
-use crate::migrate::OLD_LABELS;
-#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
-use crate::migrate::OLD_UNITS;
-use crate::migrate::{self, OLD_APP_LABELS};
 use crate::{Home, VERSION};
 
 /// The LaunchAgent's label, which also names its file.
 const LABEL: &str = "com.abyssinialabs.pinkvault.service";
 /// The Mac app's own LaunchAgent, which starts the bundled binary instead (service.md, the Mac
-/// app), once the app has PinkVault's name (OV-12). Until then it's one of [`OLD_APP_LABELS`].
-/// It has `install`'s label, so launchd runs only one of the two, and where its definition is
+/// app). It has `install`'s label, so launchd runs only one of the two, and where its definition is
 /// says which ([`SystemState::path`]).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const APP_LABEL: &str = LABEL;
@@ -38,7 +28,7 @@ const APP_LABEL: &str = LABEL;
 const STARTING: Duration = Duration::from_secs(10);
 
 /// What a definition runs: `pinkvault service` from `exe`, with `PINKVAULT_HOME` set to
-/// `home` when it, or an old name for it, was set for `install`.
+/// `home` when it was set for `install`.
 struct Definition {
     exe: String,
     home: Option<String>,
@@ -52,10 +42,9 @@ pub fn install() -> Result<()> {
              Login Items first"
         );
     }
-    // Checked on the directory as it is, before anything is stopped or moved.
-    let current = Home(Location::from_env()?.current());
-    current.require_vault()?;
-    if pinkvault_keystore::backend_of(&current.keys())? == Backend::Passphrase {
+    let home = Home::locate()?;
+    home.require_vault()?;
+    if pinkvault_keystore::backend_of(&home.keys())? == Backend::Passphrase {
         bail!(
             "this device's keys are protected by a passphrase, and a service the system starts \
              has nobody to type it. Either remove the passphrase with `pinkvault keys \
@@ -70,11 +59,6 @@ pub fn install() -> Result<()> {
             definition.exe
         );
     }
-
-    // The services with the old names stop here, so the vault can move and only this one
-    // starts it.
-    remove_old()?;
-    let home = Home(migrate::locate()?);
 
     let socket = home.0.join(SOCKET);
     let running = system_state()?;
@@ -118,11 +102,9 @@ pub fn install() -> Result<()> {
 pub fn uninstall() -> Result<()> {
     let path = definition_path()?;
     stop()?;
-    let removed_old = remove_old()?;
     match fs::remove_file(&path) {
         Ok(()) => println!("Removed {}. The vault is untouched.", path.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match app_state()? {
-            _ if removed_old => {}
             Some(_) => crate::name::say!(
                 "`pinkvault service install` didn't start the service here; the Mac app does. \
                  Turn it off in System Settings > General > Login Items."
@@ -144,13 +126,6 @@ pub fn status(home: &Home) -> Result<()> {
         (true, _) => println!("Installed    {}", path.display()),
         (false, Some((label, _))) => println!("Installed    by the Mac app ({label})"),
         (false, None) => println!("Installed    no"),
-    }
-    for (old, name) in old_definitions()? {
-        crate::name::say!(
-            "Also installed {}, {name}'s service from before 0.7. `pinkvault service install` \
-             replaces it.",
-            old.display()
-        );
     }
     if installed && app.is_some() {
         crate::name::say!(
@@ -202,62 +177,10 @@ pub fn status(home: &Home) -> Result<()> {
     Ok(())
 }
 
-/// Whether the service is installed to start at login, under this name or an old one, which
-/// `pinkvault keys passphrase` warns about.
+/// Whether the service is installed to start at login, which `pinkvault keys passphrase` warns
+/// about.
 pub fn installed() -> bool {
     definition_path().is_ok_and(|path| path.exists())
-        || old_definitions().is_ok_and(|old| !old.is_empty())
-}
-
-/// The definitions here with an old name, each with the command it was for.
-fn old_definitions() -> Result<Vec<(PathBuf, &'static str)>> {
-    Ok(old_definition_paths()?
-        .into_iter()
-        .filter(|(path, _)| path.exists())
-        .collect())
-}
-
-/// Why a definition with an old name stops the vault moving: it would start a build that looks
-/// for the vault only in the old directories. Not when it starts this binary, which was put in
-/// the old one's place.
-pub(crate) fn old_definition_blocks_move() -> Option<String> {
-    let exe = this_binary().ok()?;
-    let stable = utf8(&stable(&exe)).ok()?;
-    old_definitions()
-        .ok()?
-        .into_iter()
-        .find_map(|(path, name)| {
-            let contents = fs::read_to_string(&path).ok()?;
-            if runs(&contents, exe.to_str()?) || runs(&contents, &stable) {
-                return None;
-            }
-            Some(format!(
-                "{} starts {name}'s service at login, which doesn't look for the vault in \
-             ~/.pinkvault. Run `pinkvault service install`: it replaces that service and moves \
-             the vault",
-                path.display()
-            ))
-        })
-}
-
-/// Why the Mac app stops the vault moving: an agent from before the app was PinkVault runs the
-/// app's build of the service, which may look for the vault only in the old directories. Not
-/// when that agent started this process, or when `HOME` isn't this account's, so not the
-/// directory the app uses.
-pub(crate) fn app_blocks_move() -> Option<String> {
-    if !cfg!(target_os = "macos") || !migrate::home_is_the_accounts() {
-        return None;
-    }
-    let this_agent = std::env::var("XPC_SERVICE_NAME").ok();
-    let label = OLD_APP_LABELS
-        .into_iter()
-        .filter(|label| this_agent.as_deref() != Some(*label))
-        .find(|label| agent_state(label).is_some())?;
-    Some(format!(
-        "the Mac app starts the service on this Mac ({label}), with a build from before \
-         PinkVault. Update the app, or turn it off in System Settings > General > Login Items, \
-         then run any `pinkvault` command"
-    ))
 }
 
 /// This binary's path, with every link resolved.
@@ -301,7 +224,7 @@ fn homebrew_opt(exe: &Path) -> Option<PathBuf> {
 impl Definition {
     fn for_this_binary() -> Result<Self> {
         let exe = stable(&this_binary()?);
-        let home = match home::var_os(HOME_VAR, &OLD_HOME_VARS) {
+        let home = match std::env::var_os(HOME_VAR) {
             Some(dir) => Some(std::path::absolute(PathBuf::from(dir))?),
             None => None,
         };
@@ -509,13 +432,6 @@ mod system {
         definition_of(LABEL)
     }
 
-    pub fn old_definition_paths() -> Result<Vec<(PathBuf, &'static str)>> {
-        OLD_LABELS
-            .into_iter()
-            .map(|(label, name)| Ok((definition_of(label)?, name)))
-            .collect()
-    }
-
     /// Whether the agent launchd has as [`LABEL`] is `install`'s, not the Mac app's.
     fn is_installs(state: &SystemState) -> bool {
         let Ok(ours) = definition_path() else {
@@ -536,11 +452,6 @@ mod system {
         Ok(plist(definition, &utf8(&log_path()?)?))
     }
 
-    /// Whether a definition runs `exe`.
-    pub fn runs(definition: &str, exe: &str) -> bool {
-        definition.contains(&format!("<string>{}</string>", xml(exe)))
-    }
-
     /// What launchd says about the agent `label`, if it has it loaded.
     pub fn agent_state(label: &str) -> Option<SystemState> {
         let output = run("launchctl", &["print", &target(label)]).ok()?;
@@ -558,12 +469,9 @@ mod system {
     /// The Mac app's agent and its state, when launchd has it loaded: the app registered it,
     /// and it's on in Login Items.
     pub fn app_state() -> Result<Option<(&'static str, SystemState)>> {
-        if let Some(state) = agent_state(APP_LABEL).filter(|state| !is_installs(state)) {
-            return Ok(Some((APP_LABEL, state)));
-        }
-        Ok(OLD_APP_LABELS
-            .into_iter()
-            .find_map(|label| Some((label, agent_state(label)?))))
+        Ok(agent_state(APP_LABEL)
+            .filter(|state| !is_installs(state))
+            .map(|state| (APP_LABEL, state)))
     }
 
     /// Unloads the agent `label`, and waits for launchd to let go of it.
@@ -615,29 +523,6 @@ mod system {
         Ok(())
     }
 
-    /// Stops and removes the agents with an old name that are here. Whether there were any.
-    pub fn remove_old() -> Result<bool> {
-        let mut removed = false;
-        for (label, name) in OLD_LABELS {
-            let path = definition_of(label)?;
-            let loaded = agent_state(label).is_some();
-            if !loaded && !path.exists() {
-                continue;
-            }
-            unload(label)?;
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(e).with_context(|| format!("can't remove {}", path.display()));
-                }
-            }
-            println!("Stopped and removed {name}'s service ({label}).");
-            removed = true;
-        }
-        Ok(removed)
-    }
-
     pub fn where_it_logs() -> String {
         match log_path() {
             Ok(path) => format!("Its log is {}.", path.display()),
@@ -677,23 +562,8 @@ mod system {
         definition_of(UNIT)
     }
 
-    pub fn old_definition_paths() -> Result<Vec<(PathBuf, &'static str)>> {
-        OLD_UNITS
-            .into_iter()
-            .map(|(unit, name)| Ok((definition_of(unit)?, name)))
-            .collect()
-    }
-
     pub fn render(definition: &Definition) -> Result<String> {
         Ok(unit(definition))
-    }
-
-    /// Whether a definition runs `exe`.
-    pub fn runs(definition: &str, exe: &str) -> bool {
-        definition.contains(&format!(
-            "ExecStart={} service\n",
-            systemd_quote(exe).replace('$', "$$")
-        ))
     }
 
     pub fn systemctl(args: &[&str]) -> Result<()> {
@@ -749,37 +619,6 @@ mod system {
         Ok(())
     }
 
-    /// Stops and removes the units with an old name that are here. Whether there were any.
-    pub fn remove_old() -> Result<bool> {
-        let mut removed = false;
-        for (unit, name) in OLD_UNITS {
-            let path = definition_of(unit)?;
-            let loaded = unit_state(unit)?.loaded;
-            if !loaded && !path.exists() {
-                continue;
-            }
-            if loaded {
-                systemctl(&["disable", "--now", unit])?;
-            }
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(e).with_context(|| format!("can't remove {}", path.display()));
-                }
-            }
-            systemctl(&["daemon-reload"])?;
-            println!("Stopped and removed {name}'s service ({unit}).");
-            removed = true;
-        }
-        Ok(removed)
-    }
-
-    /// There's no Mac app here.
-    pub fn agent_state(_: &str) -> Option<SystemState> {
-        None
-    }
-
     /// There's no Mac app here.
     pub fn app_state() -> Result<Option<(&'static str, SystemState)>> {
         Ok(None)
@@ -816,16 +655,8 @@ mod system {
         unsupported()
     }
 
-    pub fn old_definition_paths() -> Result<Vec<(PathBuf, &'static str)>> {
-        unsupported()
-    }
-
     pub fn render(_: &Definition) -> Result<String> {
         unsupported()
-    }
-
-    pub fn runs(_: &str, _: &str) -> bool {
-        false
     }
 
     pub fn system_state() -> Result<SystemState> {
@@ -838,14 +669,6 @@ mod system {
 
     pub fn stop() -> Result<()> {
         unsupported()
-    }
-
-    pub fn remove_old() -> Result<bool> {
-        Ok(false)
-    }
-
-    pub fn agent_state(_: &str) -> Option<SystemState> {
-        None
     }
 
     pub fn app_state() -> Result<Option<(&'static str, SystemState)>> {
@@ -864,8 +687,7 @@ mod system {
 #[cfg(target_os = "linux")]
 use system::systemctl;
 use system::{
-    after_install, agent_state, app_state, definition_path, old_definition_paths, remove_old,
-    render, runs, start, stop, system_state, where_it_logs,
+    after_install, app_state, definition_path, render, start, stop, system_state, where_it_logs,
 };
 
 #[cfg(test)]
@@ -995,15 +817,6 @@ mod tests {
             "ExecStart=\"/home/me/my \\\"tools\\\" 100%%/$$bin\\\\pinkvault\" service\n"
         ));
         assert!(unit.contains("Environment=\"PINKVAULT_HOME=/home/me/vault 50%%\"\n"));
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[test]
-    fn a_definition_names_the_binary_it_runs() {
-        let exe = "/Users/me/A & B \"100%\"/$bin/pinkvault";
-        let written = render(&definition(exe, None)).unwrap();
-        assert!(runs(&written, exe));
-        assert!(!runs(&written, "/Users/me/A & B \"100%\"/$bin/latem-vault"));
     }
 
     #[test]

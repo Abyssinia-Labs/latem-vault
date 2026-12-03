@@ -19,16 +19,9 @@ All integers are big-endian.
 
 ## The directory
 
-A device keeps its key file, its vault database and the service's socket in one directory: `~/.pinkvault`, or the one `PINKVAULT_HOME` names. `LATEM_VAULT_HOME` and `OPENVAULT_HOME`, its names in 0.6 and before, are still read for one release, after it. So are `LATEM_VAULT_LOG` and `OPENVAULT_LOG` after `PINKVAULT_LOG`, and `LATEM_VAULT_MDNS_SERVICE` and `OPENVAULT_MDNS_SERVICE` after `PINKVAULT_MDNS_SERVICE`.
+A device keeps its key file, its vault database and the service's socket in one directory: `~/.pinkvault`, or the one `PINKVAULT_HOME` names.
 
-The directory was `~/.latem-vault` in 0.6, and `~/.openvault` before. With no variable set and no `~/.pinkvault`, the first command or service of 0.7 renames the old one to `~/.pinkvault` (`crates/cli/src/migrate.rs`). It's one rename on the same disk, made while holding the service's lock, so the key file and the Secure Enclave keys go with it and no service starts in between. Until it can, the command uses the old directory and says on stderr why it stayed:
-- a service runs for the old directory;
-- a definition with an old name would start a build that doesn't look in `~/.pinkvault` (`install` replaces it);
-- the Mac app's agent from before PinkVault is loaded;
-- the latem first on `PATH`, or in `~/.local/bin`, is older than 0.14.0, the first that looks in `~/.pinkvault`;
-- both `~/.latem-vault` and `~/.openvault` exist. Only the person can say which is the vault, so commands use `~/.latem-vault`, as 0.6 did, until one is moved out of the way.
-
-Once `~/.pinkvault` exists, it's the directory, whatever old ones are left. The apps read the directory the same way without moving anything (`home::Location::current`). The move, the old variables and the old commands go one release after 0.7 (OV-15).
+The directory was `~/.latem-vault` in 0.6, and `~/.openvault` before. 0.7 renamed the old one to `~/.pinkvault` on its first run. Since 0.8 nothing moves it: with no `PINKVAULT_HOME` and no `~/.pinkvault`, a command or service that finds `~/.latem-vault` or `~/.openvault` stops, and says which one to move and how (`crates/cli/src/old_home.rs`). It doesn't start a new vault beside it, or say there's none. Once `~/.pinkvault` exists, it's the directory, whatever old ones are left. The apps read the directory the same way, and never look in the old ones.
 
 ## Starting at login
 
@@ -37,8 +30,8 @@ Once `~/.pinkvault` exists, it's the directory, whatever old ones are left. The 
 **install**
 - It refuses keys that need a passphrase, since nobody would be there to type it. It names two ways out: `pinkvault keys passphrase --remove` (keystore.md, changing the protection), or starting the service by hand.
 - The definition runs the binary that `install` was run from, by its absolute path. A binary in a cargo `target` directory changes with each build, so `install` warns about one. For a Homebrew install, that path is the formula's `opt` link (`<prefix>/opt/pinkvault/bin/pinkvault`), worked out from the keg's `<prefix>/Cellar/pinkvault/<version>/bin/pinkvault` when the link leads to it. The keg goes away with the next `brew upgrade`, and the link moves onto the new one. Until 0.7.0, definitions named the keg.
-- `PINKVAULT_HOME`, when it or an old name for it is set, goes into the definition as `PINKVAULT_HOME`.
-- It first stops and removes the definitions the service had under its old names: `dev.latem.vault.service` and `local.openvault.service` on macOS, `latem-vault.service` and `openvault.service` on Linux. Then it moves the vault to `~/.pinkvault` if it can (the directory, below).
+- `PINKVAULT_HOME`, when it's set, goes into the definition.
+- Until 0.8 it also stopped and removed the definitions the service had before 0.7: `dev.latem.vault.service` and `local.openvault.service` on macOS, `latem-vault.service` and `openvault.service` on Linux. Since 0.8 they're left to the person, with the old directory (above).
 - It stops if a service is already running that the operating system didn't start, such as one in a terminal. That one has to be stopped first.
 - Running it again is safe, and it's how a new build takes over: it writes the definition again and restarts the service.
 - It then waits up to 10 seconds for the socket to answer, and says whether it did.
@@ -64,7 +57,7 @@ Once `~/.pinkvault` exists, it's the directory, whatever old ones are left. The 
 - The app registers it only for a vault whose keys need no passphrase. It asks the library first (`deviceHome`: whether there's a vault, and how its keys are kept).
 - Before registering, it runs the bundled `pinkvault service uninstall` if `install`'s definition is there, so that two agents don't start two services for one vault.
 - The binary is signed with the app's Developer ID, so macOS keeps one answer to its local network question across builds.
-- The agent has `install`'s label, so launchd runs only one of the two. The CLI tells them apart by where launchd has the definition from: `install`'s file in `~/Library/LaunchAgents`, or `(submitted by smd.<pid>)` for one `SMAppService` registered. It also knows the app's agents from before PinkVault, `com.abyssinialabs.latemvault.service` and `com.abyssinialabs.openvault.service`. While launchd has one of the app's loaded, `install` refuses and names the switch in Login Items that turns it off. `status` says the app starts the service, and that updating the app moves it onto a new build. `uninstall` says the app starts it rather than that nothing was installed.
+- The agent has `install`'s label, so launchd runs only one of the two. The CLI tells them apart by where launchd has the definition from: `install`'s file in `~/Library/LaunchAgents`, or `(submitted by smd.<pid>)` for one `SMAppService` registered. Until 0.8 it also knew the app's agents from before PinkVault. While launchd has the app's loaded, `install` refuses and names the switch in Login Items that turns it off. `status` says the app starts the service, and that updating the app moves it onto a new build. `uninstall` says the app starts it rather than that nothing was installed.
 
 **status** says:
 - whether a definition is installed, and where;

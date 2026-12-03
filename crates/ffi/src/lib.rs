@@ -580,15 +580,14 @@ fn fingerprint(bytes: &[u8]) -> String {
     )
 }
 
-/// `home`, or the directory the CLI uses: `PINKVAULT_HOME`, or `~/.pinkvault`. Until the CLI
-/// or the service has moved it there, the vault may still be in the directory it had before
-/// 0.6, and this finds it there ([`home::Location::current`]).
+/// `home`, or the directory the CLI uses: `PINKVAULT_HOME`, or `~/.pinkvault`.
 fn locate(home: Option<String>) -> Result<PathBuf, VaultError> {
     Ok(match home {
         Some(home) => PathBuf::from(home),
         None => home::Location::from_env()
             .map_err(|e| failed(e.to_string()))?
-            .current(),
+            .dir()
+            .to_owned(),
     })
 }
 

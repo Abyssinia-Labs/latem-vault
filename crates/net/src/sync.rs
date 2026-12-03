@@ -865,7 +865,7 @@ mod tests {
                 crate::chunks::ALPN
             ),
             (
-                "7",
+                "8",
                 pinkvault_crypto::frozen::ALPN_SYNC,
                 pinkvault_crypto::frozen::ALPN_JOIN,
                 pinkvault_crypto::frozen::ALPN_COORD,

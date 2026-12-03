@@ -42,21 +42,16 @@ pub const MDNS_SERVICE: &str = pinkvault_crypto::frozen::MDNS_SERVICE;
 /// started with the same name. Tests set it, so their devices never meet the real ones on the
 /// network, nor a real app see their joiners (service.md, finding devices).
 pub const MDNS_SERVICE_VAR: &str = "PINKVAULT_MDNS_SERVICE";
-/// [`MDNS_SERVICE_VAR`]'s earlier names, newest first: 0.6's, then openvault's. Still read for
-/// one release.
-pub const OLD_MDNS_SERVICE_VARS: [&str; 2] = ["LATEM_VAULT_MDNS_SERVICE", "OPENVAULT_MDNS_SERVICE"];
 
-/// The mDNS service name endpoints use: [`MDNS_SERVICE_VAR`]'s, if it's set, else the first of
-/// [`OLD_MDNS_SERVICE_VARS`] that is, else [`MDNS_SERVICE`].
+/// The mDNS service name endpoints use: [`MDNS_SERVICE_VAR`]'s, if it's set, else
+/// [`MDNS_SERVICE`].
 pub fn mdns_service() -> String {
     mdns_service_from(|name| std::env::var(name).ok())
 }
 
 /// [`mdns_service`], with `var` for the environment.
 fn mdns_service_from(var: impl Fn(&str) -> Option<String>) -> String {
-    std::iter::once(MDNS_SERVICE_VAR)
-        .chain(OLD_MDNS_SERVICE_VARS)
-        .find_map(var)
+    var(MDNS_SERVICE_VAR)
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| MDNS_SERVICE.to_owned())
 }
@@ -502,31 +497,16 @@ mod tests {
     }
 
     #[test]
-    fn the_old_mdns_variables_are_still_read() {
-        let with = |vars: &'static [(&'static str, &'static str)]| {
+    fn the_variable_names_another_service() {
+        let with = |value: Option<&'static str>| {
             mdns_service_from(|name| {
-                vars.iter()
-                    .find(|(var, _)| *var == name)
-                    .map(|(_, value)| (*value).to_owned())
+                assert_eq!(name, MDNS_SERVICE_VAR);
+                value.map(str::to_owned)
             })
         };
-        assert_eq!(with(&[]), MDNS_SERVICE);
-        assert_eq!(with(&[("OPENVAULT_MDNS_SERVICE", "ov")]), "ov");
-        assert_eq!(
-            with(&[
-                ("OPENVAULT_MDNS_SERVICE", "ov"),
-                ("LATEM_VAULT_MDNS_SERVICE", "lv")
-            ]),
-            "lv"
-        );
-        assert_eq!(
-            with(&[
-                ("OPENVAULT_MDNS_SERVICE", "ov"),
-                ("LATEM_VAULT_MDNS_SERVICE", "lv"),
-                ("PINKVAULT_MDNS_SERVICE", "pv")
-            ]),
-            "pv"
-        );
+        assert_eq!(with(None), MDNS_SERVICE);
+        assert_eq!(with(Some("")), MDNS_SERVICE);
+        assert_eq!(with(Some("pv")), "pv");
     }
 
     #[test]

@@ -1997,7 +1997,7 @@ mod tests {
     /// store (README, versions). Change both together.
     #[test]
     fn the_build_version_follows_the_store_version() {
-        assert_eq!((env!("CARGO_PKG_VERSION_MINOR"), SCHEMA_VERSION), ("7", 7));
+        assert_eq!((env!("CARGO_PKG_VERSION_MINOR"), SCHEMA_VERSION), ("8", 7));
     }
 
     #[test]

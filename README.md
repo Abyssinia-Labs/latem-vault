@@ -94,15 +94,20 @@ The vault and this device's key file are kept in `~/.pinkvault`; set `PINKVAULT_
 
 ### Coming from latem vault or openvault
 
-PinkVault was latem vault in 0.6, with the command `latem-vault`, the directory `~/.latem-vault` and the variables `LATEM_VAULT_HOME`, `LATEM_VAULT_LOG` and `LATEM_VAULT_MDNS_SERVICE`. Before 0.6 it was OpenVault: `openvault`, `~/.openvault` and `OPENVAULT_*`. On a device that has an old directory, update latem to 0.14.0 or later, then run:
+PinkVault was latem vault in 0.6, with the command `latem-vault` and the directory `~/.latem-vault`, and OpenVault before that, with `openvault` and `~/.openvault`. 0.7 moved the vault to `~/.pinkvault` and replaced the old service. Since 0.8 it doesn't: a command that finds only an old directory stops and says which one to move. The old commands and the `LATEM_VAULT_*` and `OPENVAULT_*` variables are gone too.
+
+On a device still on 0.6 or earlier, update latem to 0.14.0 or later first, since an older one doesn't look in `~/.pinkvault`. Then either run `pinkvault service install` once with [0.7.0](https://github.com/Abyssinia-Labs/latem-vault/releases/tag/v0.7.0) and update, or move it by hand. On a Mac:
 
 ```sh
-pinkvault service install                        # stops the old service, moves the vault, starts PinkVault's
+launchctl bootout gui/$(id -u)/dev.latem.vault.service             # local.openvault.service before 0.6
+rm ~/Library/LaunchAgents/dev.latem.vault.service.plist
+mv ~/.latem-vault ~/.pinkvault                                      # or ~/.openvault
+pinkvault service install
 ```
 
-Any other command moves it too, while no service runs for it. The move is one rename of `~/.latem-vault`, or of `~/.openvault` where that never moved, to `~/.pinkvault`, so the key file and the Secure Enclave keys go with it. It waits, and the vault stays where it is, while an old service runs, while the Mac app's build is from before PinkVault, while a latem older than 0.14.0 is installed, since that doesn't look in `~/.pinkvault`, or while both old directories exist, since only you can say which is the vault. The command says which on stderr.
+On Linux, the old service is `latem-vault.service` or `openvault.service`: `systemctl --user disable --now` it and remove it from `~/.config/systemd/user` instead.
 
-For one release, `latem-vault` and `openvault` still run PinkVault and say it has a new name, and the old variables are still read. Vaults, keys and devices on 0.5, 0.6 and 0.7 are the same: the names inside a vault, its protocol IDs and its mDNS service stay `openvault` for ever (`crates/crypto/src/frozen.rs`).
+Vaults, keys and devices on 0.5 to 0.8 are the same: the names inside a vault, its protocol IDs and its mDNS service stay `openvault` for ever (`crates/crypto/src/frozen.rs`).
 
 ## Development
 
@@ -121,7 +126,7 @@ GitHub Actions runs the same checks ([ci.yml](.github/workflows/ci.yml)). A pull
 Each build knows its version and the commit it was built from. `pinkvault --version` prints them, under the full name whichever one ran it, as in `pinkvault 0.2.0 (8edda7f)`, and `pink service` logs the same line when it starts. A build made outside a git checkout shows `unknown` for the commit. One made with uncommitted changes shows the commit those changes are on.
 
 Until 1.0, versions are `0.MINOR.PATCH`:
-- **MINOR** goes up when the store version or a protocol changes, in the same commit, or when the command or its directory is renamed. An older build refuses a newer store, and can't speak a newer protocol, so devices on the same minor version can share a vault. Two tests fail until both are changed together. 0.2 is M2: store version 6, `openvault/sync/1` and `openvault/join/1`. 0.3 adds M3's `openvault/coord/1`. 0.4 is store version 7, with files, and 0.5 adds `openvault/chunks/1`. 0.6 changes no store or protocol: it renames OpenVault to latem vault, with the `latem-vault` command and `~/.latem-vault`. 0.7 renames it again, to PinkVault, with the `pinkvault` command and `~/.pinkvault`.
+- **MINOR** goes up when the store version or a protocol changes, in the same commit, or when the command or its directory is renamed. An older build refuses a newer store, and can't speak a newer protocol, so devices on the same minor version can share a vault. Two tests fail until both are changed together. 0.2 is M2: store version 6, `openvault/sync/1` and `openvault/join/1`. 0.3 adds M3's `openvault/coord/1`. 0.4 is store version 7, with files, and 0.5 adds `openvault/chunks/1`. 0.6 changes no store or protocol: it renames OpenVault to latem vault, with the `latem-vault` command and `~/.latem-vault`. 0.7 renames it again, to PinkVault, with the `pinkvault` command and `~/.pinkvault`. 0.8 drops the names from before 0.7: the old commands and variables, and the move of the old directories.
 - **PATCH** goes up for any other release.
 
 Each release is a tag on `main`, as `v0.6.0`, and pushing the tag is what publishes it: [release.yml](.github/workflows/release.yml) refuses a tag that isn't on `main` or that differs from the version in `Cargo.toml`, then builds, signs and publishes the release, and the Homebrew tap picks it up within the hour. [docs/release.md](docs/release.md) has the steps. Releases before 0.6.0 weren't tagged, apart from `v0.2.0` and `v0.2.1`.

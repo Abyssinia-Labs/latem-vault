@@ -1,5 +1,5 @@
-use pinkvault_crypto::hash::{contexts, derive_key};
-use pinkvault_crypto::{
+use kist_crypto::hash::{contexts, derive_key};
+use kist_crypto::{
     Signature, SignatureContext, SigningKey, SymmetricKey, UnwrapKey, VerifyingKey, WrapKey,
     WrappedKey,
 };

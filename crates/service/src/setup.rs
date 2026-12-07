@@ -1,5 +1,5 @@
-//! Making a vault on this device, or joining one (join.md, commands): what `pinkvault init` and
-//! `pinkvault join` do, without the terminal, so the apps do the same. The CLI prints and asks;
+//! Making a vault on this device, or joining one (join.md, commands): what `kist init` and
+//! `kist join` do, without the terminal, so the apps do the same. The CLI prints and asks;
 //! the apps show it.
 //!
 //! The joiner runs its own endpoint, because it has no vault for a service to hold yet.
@@ -11,12 +11,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use pinkvault_core::membership::{AdminKey as _, DeviceName};
-use pinkvault_core::{DeviceId, Vault, transport_seed};
-use pinkvault_crypto::RecoveryKey;
-use pinkvault_keystore::{AdminKey, Backend, Keys};
-use pinkvault_net::join::{self, JoinError, JoinerSession};
-use pinkvault_net::{Node, Options};
+use kist_core::membership::{AdminKey as _, DeviceName};
+use kist_core::{DeviceId, Vault, transport_seed};
+use kist_crypto::RecoveryKey;
+use kist_keystore::{AdminKey, Backend, Keys};
+use kist_net::join::{self, JoinError, JoinerSession};
+use kist_net::{Node, Options};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
@@ -225,12 +225,8 @@ async fn accept_join(
             }
         };
         progress(JoinProgress::CodeAccepted);
-        let request = pinkvault_core::join::JoinRequest::sign(
-            session.session_id(),
-            device,
-            &keys,
-            name.clone(),
-        )?;
+        let request =
+            kist_core::join::JoinRequest::sign(session.session_id(), device, &keys, name.clone())?;
         let accepted = session.request(&request, deadline).await?;
         let (log, grants) = session.receive(accepted.head).await?;
         let path = dir.join(VAULT);

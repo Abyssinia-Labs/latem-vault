@@ -167,7 +167,7 @@ pub(crate) fn chunk_aad(
     epoch: u32,
 ) -> Vec<u8> {
     [
-        pinkvault_crypto::frozen::CHUNK_AAD,
+        kist_crypto::frozen::CHUNK_AAD,
         vault.as_bytes(),
         collection.as_bytes(),
         &epoch.to_be_bytes(),

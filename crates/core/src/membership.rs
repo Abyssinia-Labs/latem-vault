@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use pinkvault_crypto::hash::{self, Hash, contexts};
-use pinkvault_crypto::{
+use kist_crypto::hash::{self, Hash, contexts};
+use kist_crypto::{
     Signature, SignatureContext, SigningKey, SymmetricKey, VerifyingKey, WrapKey, WrappedKey,
 };
 
@@ -1105,7 +1105,7 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use pinkvault_crypto::{RecoveryKey, UnwrapKey};
+    use kist_crypto::{RecoveryKey, UnwrapKey};
 
     use super::*;
 
@@ -1364,7 +1364,7 @@ mod tests {
         let tampered = LogEntry::from_bytes(&bytes).unwrap();
         assert!(matches!(
             m.clone().apply(&tampered),
-            Err(Error::Crypto(pinkvault_crypto::Error::BadSignature))
+            Err(Error::Crypto(kist_crypto::Error::BadSignature))
         ));
         let mut bytes = second.to_bytes();
         *bytes.last_mut().unwrap() ^= 1;

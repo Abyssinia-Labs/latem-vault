@@ -1,4 +1,4 @@
-//! `pinkvault join` and `pinkvault approve` (join.md, commands).
+//! `kist join` and `kist approve` (join.md, commands).
 //!
 //! The joiner runs its own endpoint, because it has no vault for a service to hold yet. `approve`
 //! goes through the service when one runs (service.md, for apps), and otherwise runs its own
@@ -8,17 +8,17 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use pinkvault_core::membership::{AdminKey as _, DeviceName, Scope};
-use pinkvault_core::{CollectionId, Vault, transport_seed};
-use pinkvault_crypto::pake;
-use pinkvault_keystore::{AdminKey, Backend, Keys};
-use pinkvault_net::join::{self, AdminSession, JoinError};
-use pinkvault_net::{EndpointKey, Node, Options};
+use kist_core::membership::{AdminKey as _, DeviceName, Scope};
+use kist_core::{CollectionId, Vault, transport_seed};
+use kist_crypto::pake;
+use kist_keystore::{AdminKey, Backend, Keys};
+use kist_net::join::{self, AdminSession, JoinError};
+use kist_net::{EndpointKey, Node, Options};
 use tokio::runtime::Runtime;
 use tokio::time::Instant;
 
-use pinkvault_service::handler;
-use pinkvault_service::setup::{self, ATTEMPTS, JoinProgress};
+use kist_service::handler;
+use kist_service::setup::{self, ATTEMPTS, JoinProgress};
 
 use crate::{Home, load_keys, read_new_passphrase, read_recovery_phrase};
 
@@ -37,7 +37,7 @@ pub fn join(home: &Home, backend: Backend, name: String) -> Result<()> {
     println!("Joining as {} ({}).", name.name, name.platform);
     println!();
     crate::name::say!(
-        "On a device that administers the vault, run `pinkvault approve` and enter this code:"
+        "On a device that administers the vault, run `kist approve` and enter this code:"
     );
     println!();
     println!("    {} {}", &code[..3], &code[3..]);
@@ -60,7 +60,7 @@ pub fn join(home: &Home, backend: Backend, name: String) -> Result<()> {
         progress,
         std::future::pending(),
     ));
-    let vault = joined.context("run `pinkvault join` again for a new code")?;
+    let vault = joined.context("run `kist join` again for a new code")?;
     println!();
     println!("Joined the vault {} as {}.", vault.vault_id(), name.name);
     println!();
@@ -72,8 +72,8 @@ pub fn approve(home: &Home, write: &[String], read: &[String], hold: &[String]) 
     home.require_vault()?;
     #[cfg(unix)]
     {
-        let socket = home.0.join(pinkvault_service::SOCKET);
-        if pinkvault_service::client::is_running(&socket) {
+        let socket = home.0.join(kist_service::SOCKET);
+        if kist_service::client::is_running(&socket) {
             return approve_through_service(&socket, write, read, hold);
         }
     }
@@ -113,7 +113,7 @@ fn approve_with(
             Err(JoinError::WrongCode) => {
                 attempts += 1;
                 if attempts == ATTEMPTS {
-                    bail!("three wrong codes; run `pinkvault join` and `pinkvault approve` again");
+                    bail!("three wrong codes; run `kist join` and `kist approve` again");
                 }
                 eprintln!("Wrong code.");
             }
@@ -183,9 +183,9 @@ fn approve_with(
     );
     // A running service reloads the log and tells the other devices (service.md, the store).
     #[cfg(unix)]
-    let _ = pinkvault_service::client::call(
-        &home.0.join(pinkvault_service::SOCKET),
-        &pinkvault_service::api::Request::Changed,
+    let _ = kist_service::client::call(
+        &home.0.join(kist_service::SOCKET),
+        &kist_service::api::Request::Changed,
     );
     Ok(())
 }
@@ -198,11 +198,11 @@ fn approve_through_service(
     read: &[String],
     hold: &[String],
 ) -> Result<()> {
-    use pinkvault_service::api::{ErrorCode, Request, Response};
+    use kist_service::api::{ErrorCode, Request, Response};
 
     let call = |request: &Request| -> Result<Response> {
-        pinkvault_service::client::call(socket, request)?
-            .ok_or_else(|| anyhow!("the service stopped; run `pinkvault approve` again"))
+        kist_service::client::call(socket, request)?
+            .ok_or_else(|| anyhow!("the service stopped; run `kist approve` again"))
     };
     let mut scopes: Vec<(String, Scope)> = Vec::new();
     for (names, scope) in [
@@ -238,7 +238,7 @@ fn approve_through_service(
     };
     let joiner = match joiners.as_slice() {
         [] => {
-            bail!("no device on this network is waiting to join; run `pinkvault join` on it first")
+            bail!("no device on this network is waiting to join; run `kist join` on it first")
         }
         [joiner] => {
             eprintln!("Found {} ({}).", joiner.name, joiner.platform);
@@ -366,7 +366,7 @@ fn pick_joiner(runtime: &Runtime, node: &Node) -> Result<(EndpointKey, String)> 
     let label = |(platform, name): &(String, String)| format!("{name} ({platform})");
     match joiners.as_slice() {
         [] => {
-            bail!("no device on this network is waiting to join; run `pinkvault join` on it first")
+            bail!("no device on this network is waiting to join; run `kist join` on it first")
         }
         [(key, hint)] => {
             eprintln!("Found {}.", label(hint));
@@ -414,7 +414,7 @@ fn scopes(
 fn listed_admin_key(home: &Home, vault: &Vault<Keys>) -> Result<Option<AdminKey>> {
     let key = match AdminKey::load(&home.admin()) {
         Ok(key) => key,
-        Err(pinkvault_keystore::Error::NotFound(_)) => return Ok(None),
+        Err(kist_keystore::Error::NotFound(_)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     let listed = vault

@@ -1,6 +1,9 @@
-//! `pinkvault service install | uninstall | status`: having the operating system start the
+//! `kist service install | uninstall | status`: having the operating system start the
 //! service at login (service.md, starting at login). A LaunchAgent on macOS and a systemd user
-//! unit on Linux, each running `pinkvault service` from this binary.
+//! unit on Linux, each running `kist service` from this binary.
+//!
+//! In 0.7 and 0.8 they had PinkVault's names ([`OLD_LABELS`], [`OLD_UNITS`]). `install` and
+//! `uninstall` remove those definitions too, so two don't start two services for one vault.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -10,25 +13,31 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use pinkvault_keystore::Backend;
-use pinkvault_service::SOCKET;
-use pinkvault_service::api::{Request, Response};
-use pinkvault_service::home::HOME_VAR;
+use kist_keystore::Backend;
+use kist_service::SOCKET;
+use kist_service::api::{Request, Response};
+use kist_service::home::{self, HOME_VAR, Location, OLD_HOME_VARS};
 
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
+use crate::migrate::OLD_LABELS;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+use crate::migrate::OLD_UNITS;
+use crate::migrate::{self, OLD_APP_LABELS};
 use crate::{Home, VERSION};
 
 /// The LaunchAgent's label, which also names its file.
-const LABEL: &str = "com.abyssinialabs.pinkvault.service";
+const LABEL: &str = "com.abyssinialabs.kist.service";
 /// The Mac app's own LaunchAgent, which starts the bundled binary instead (service.md, the Mac
-/// app). It has `install`'s label, so launchd runs only one of the two, and where its definition is
+/// app), once the app has Kist's name (OV-20). Until then it's one of [`OLD_APP_LABELS`].
+/// It has `install`'s label, so launchd runs only one of the two, and where its definition is
 /// says which ([`SystemState::path`]).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const APP_LABEL: &str = LABEL;
 /// How long `install` waits for the new service to answer.
 const STARTING: Duration = Duration::from_secs(10);
 
-/// What a definition runs: `pinkvault service` from `exe`, with `PINKVAULT_HOME` set to
-/// `home` when it was set for `install`.
+/// What a definition runs: `kist service` from `exe`, with `KIST_HOME` set to
+/// `home` when it, or an old name for it, was set for `install`.
 struct Definition {
     exe: String,
     home: Option<String>,
@@ -37,28 +46,34 @@ struct Definition {
 pub fn install() -> Result<()> {
     if app_state()?.is_some() {
         bail!(
-            "the Mac app starts the service on this Mac, with its own copy of pinkvault. To \
+            "the Mac app starts the service on this Mac, with its own copy of kist. To \
              have this binary start it instead, turn the app off in System Settings > General > \
              Login Items first"
         );
     }
-    let home = Home::locate()?;
-    home.require_vault()?;
-    if pinkvault_keystore::backend_of(&home.keys())? == Backend::Passphrase {
+    // Checked on the directory as it is, before anything is stopped or moved.
+    let current = Home(Location::from_env()?.current());
+    current.require_vault()?;
+    if kist_keystore::backend_of(&current.keys())? == Backend::Passphrase {
         bail!(
             "this device's keys are protected by a passphrase, and a service the system starts \
-             has nobody to type it. Either remove the passphrase with `pinkvault keys \
-             passphrase --remove`, or start `pinkvault service` by hand after each restart"
+             has nobody to type it. Either remove the passphrase with `kist keys \
+             passphrase --remove`, or start `kist service` by hand after each restart"
         );
     }
     let definition = Definition::for_this_binary()?;
     if definition.exe.contains("/target/debug/") || definition.exe.contains("/target/release/") {
         eprintln!(
             "Warning: {} is in a cargo target directory, which each build replaces. \
-             `cargo install --path crates/cli` puts pinkvault somewhere that lasts.",
+             `cargo install --path crates/cli` puts kist somewhere that lasts.",
             definition.exe
         );
     }
+
+    // The services with the old names stop here, so the vault can move and only this one
+    // starts it.
+    remove_old()?;
+    let home = Home(migrate::locate()?);
 
     let socket = home.0.join(SOCKET);
     let running = system_state()?;
@@ -87,7 +102,7 @@ pub fn install() -> Result<()> {
 
     match wait_for_new_service(&socket, old_pid) {
         Some((version, pid)) => {
-            println!("The service is running: pinkvault {version}, pid {pid}.")
+            println!("The service is running: kist {version}, pid {pid}.")
         }
         None => println!(
             "The service didn't answer within {} seconds. {}",
@@ -102,11 +117,13 @@ pub fn install() -> Result<()> {
 pub fn uninstall() -> Result<()> {
     let path = definition_path()?;
     stop()?;
+    let removed_old = remove_old()?;
     match fs::remove_file(&path) {
         Ok(()) => println!("Removed {}. The vault is untouched.", path.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match app_state()? {
+            _ if removed_old => {}
             Some(_) => crate::name::say!(
-                "`pinkvault service install` didn't start the service here; the Mac app does. \
+                "`kist service install` didn't start the service here; the Mac app does. \
                  Turn it off in System Settings > General > Login Items."
             ),
             None => println!("The service wasn't installed."),
@@ -127,10 +144,17 @@ pub fn status(home: &Home) -> Result<()> {
         (false, Some((label, _))) => println!("Installed    by the Mac app ({label})"),
         (false, None) => println!("Installed    no"),
     }
+    for (old, name) in old_definitions()? {
+        crate::name::say!(
+            "Also installed {}, {name}'s service from before 0.9. `kist service install` \
+             replaces it.",
+            old.display()
+        );
+    }
     if installed && app.is_some() {
         crate::name::say!(
             "Both this definition and the Mac app start the service, and only one service runs. \
-             `pinkvault service uninstall` removes this one."
+             `kist service uninstall` removes this one."
         );
     }
     let by_app = !installed && app.is_some();
@@ -156,20 +180,20 @@ pub fn status(home: &Home) -> Result<()> {
             pid,
             mdns_stops,
         }) => {
-            println!("Service      pinkvault {version}, pid {pid}");
-            println!("This binary  pinkvault {VERSION}");
+            println!("Service      kist {version}, pid {pid}");
+            println!("This binary  kist {VERSION}");
             println!("mDNS         stopped {mdns_stops} times since the service started");
             if version != VERSION && by_app {
                 println!("The service runs the Mac app's build. Updating the app moves it on.");
             } else if version != VERSION {
                 crate::name::say!(
-                    "The service runs another build. `pinkvault service install` moves it onto \
+                    "The service runs another build. `kist service install` moves it onto \
                      this one."
                 );
             }
         }
         Some(_) => crate::name::say!(
-            "Service      an older build, from before 0.2.2. `pinkvault service install` moves \
+            "Service      an older build, from before 0.2.2. `kist service install` moves \
              it onto this one."
         ),
         None => println!("Service      not answering on {}", socket.display()),
@@ -177,10 +201,62 @@ pub fn status(home: &Home) -> Result<()> {
     Ok(())
 }
 
-/// Whether the service is installed to start at login, which `pinkvault keys passphrase` warns
-/// about.
+/// Whether the service is installed to start at login, under this name or an old one, which
+/// `kist keys passphrase` warns about.
 pub fn installed() -> bool {
     definition_path().is_ok_and(|path| path.exists())
+        || old_definitions().is_ok_and(|old| !old.is_empty())
+}
+
+/// The definitions here with an old name, each with the command it was for.
+fn old_definitions() -> Result<Vec<(PathBuf, &'static str)>> {
+    Ok(old_definition_paths()?
+        .into_iter()
+        .filter(|(path, _)| path.exists())
+        .collect())
+}
+
+/// Why a definition with an old name stops the vault moving: it would start a build that looks
+/// for the vault only in the old directories. Not when it starts this binary, which was put in
+/// the old one's place.
+pub(crate) fn old_definition_blocks_move() -> Option<String> {
+    let exe = this_binary().ok()?;
+    let stable = utf8(&stable(&exe)).ok()?;
+    old_definitions()
+        .ok()?
+        .into_iter()
+        .find_map(|(path, name)| {
+            let contents = fs::read_to_string(&path).ok()?;
+            if runs(&contents, exe.to_str()?) || runs(&contents, &stable) {
+                return None;
+            }
+            Some(format!(
+                "{} starts {name}'s service at login, which doesn't look for the vault in \
+             ~/.kist. Run `kist service install`: it replaces that service and moves \
+             the vault",
+                path.display()
+            ))
+        })
+}
+
+/// Why the Mac app stops the vault moving: its agent from before the app was Kist runs the
+/// app's build of the service, which looks for the vault only in `~/.pinkvault`. Not when that
+/// agent started this process, or when `HOME` isn't this account's, so not the directory the app
+/// uses. 0.7 and 0.8's `install` had the same label: [`app_state`] tells them apart.
+pub(crate) fn app_blocks_move() -> Option<String> {
+    if !cfg!(target_os = "macos") || !migrate::home_is_the_accounts() {
+        return None;
+    }
+    let this_agent = std::env::var("XPC_SERVICE_NAME").ok();
+    let (label, _) = app_state().ok()??;
+    if !OLD_APP_LABELS.contains(&label) || this_agent.as_deref() == Some(label) {
+        return None;
+    }
+    Some(format!(
+        "the Mac app starts the service on this Mac ({label}), with a build from before \
+         Kist. Update the app, or turn it off in System Settings > General > Login Items, \
+         then run any `kist` command"
+    ))
 }
 
 /// This binary's path, with every link resolved.
@@ -224,7 +300,7 @@ fn homebrew_opt(exe: &Path) -> Option<PathBuf> {
 impl Definition {
     fn for_this_binary() -> Result<Self> {
         let exe = stable(&this_binary()?);
-        let home = match std::env::var_os(HOME_VAR) {
+        let home = match home::var_os(HOME_VAR, &OLD_HOME_VARS) {
             Some(dir) => Some(std::path::absolute(PathBuf::from(dir))?),
             None => None,
         };
@@ -247,7 +323,7 @@ fn plist(definition: &Definition, log: &str) -> String {
     let mut environment = String::new();
     if let Some(home) = &definition.home {
         environment = format!(
-            "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>PINKVAULT_HOME</key>\n\
+            "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>KIST_HOME</key>\n\
              \t\t<string>{}</string>\n\t</dict>\n",
             xml(home)
         );
@@ -256,8 +332,8 @@ fn plist(definition: &Definition, log: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- Written by `pinkvault service install`: runs `pinkvault service` at login, and again
-     whenever it stops. `pinkvault service uninstall` removes it. -->
+<!-- Written by `kist service install`: runs `kist service` at login, and again
+     whenever it stops. `kist service uninstall` removes it. -->
 <dict>
 	<key>Label</key>
 	<string>{LABEL}</string>
@@ -288,9 +364,9 @@ fn plist(definition: &Definition, log: &str) -> String {
 /// The systemd user unit (service.md, starting at login).
 fn unit(definition: &Definition) -> String {
     let mut unit = format!(
-        "# Written by `pinkvault service install`. `pinkvault service uninstall` removes it.\n\
+        "# Written by `kist service install`. `kist service uninstall` removes it.\n\
          [Unit]\n\
-         Description=PinkVault service: holds the vault open and syncs it with the other devices\n\
+         Description=Kist service: holds the vault open and syncs it with the other devices\n\
          Wants=network-online.target\n\
          After=network-online.target\n\
          \n\
@@ -303,7 +379,7 @@ fn unit(definition: &Definition) -> String {
         let _ = writeln!(
             unit,
             "Environment={}",
-            systemd_quote(&format!("PINKVAULT_HOME={home}"))
+            systemd_quote(&format!("KIST_HOME={home}"))
         );
     }
     unit.push_str("Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n");
@@ -378,7 +454,7 @@ fn systemd_state(show: &str) -> SystemState {
 
 /// Asks the service on `socket` for its status. `None` if nothing answers there.
 fn call_status(socket: &Path) -> Option<Response> {
-    pinkvault_service::client::call(socket, &Request::Status)
+    kist_service::client::call(socket, &Request::Status)
         .ok()
         .flatten()
 }
@@ -432,24 +508,42 @@ mod system {
         definition_of(LABEL)
     }
 
+    pub fn old_definition_paths() -> Result<Vec<(PathBuf, &'static str)>> {
+        OLD_LABELS
+            .into_iter()
+            .map(|(label, name)| Ok((definition_of(label)?, name)))
+            .collect()
+    }
+
     /// Whether the agent launchd has as [`LABEL`] is `install`'s, not the Mac app's.
     fn is_installs(state: &SystemState) -> bool {
-        let Ok(ours) = definition_path() else {
+        is_defined_here(LABEL, state)
+    }
+
+    /// Whether the agent launchd has as `label` is defined by its file in `~/Library/LaunchAgents`,
+    /// as `install`'s are, and not by the Mac app, which registers the same label from its bundle.
+    fn is_defined_here(label: &str, state: &SystemState) -> bool {
+        let Ok(file) = definition_of(label) else {
             return false;
         };
         match &state.path {
-            Some(path) => Path::new(path) == ours,
-            None => ours.exists(),
+            Some(path) => Path::new(path) == file,
+            None => file.exists(),
         }
     }
 
     fn log_path() -> Result<PathBuf> {
         let home = std::env::home_dir().context("can't find your home directory")?;
-        Ok(home.join("Library/Logs/pinkvault-service.log"))
+        Ok(home.join("Library/Logs/kist-service.log"))
     }
 
     pub fn render(definition: &Definition) -> Result<String> {
         Ok(plist(definition, &utf8(&log_path()?)?))
+    }
+
+    /// Whether a definition runs `exe`.
+    pub fn runs(definition: &str, exe: &str) -> bool {
+        definition.contains(&format!("<string>{}</string>", xml(exe)))
     }
 
     /// What launchd says about the agent `label`, if it has it loaded.
@@ -469,9 +563,14 @@ mod system {
     /// The Mac app's agent and its state, when launchd has it loaded: the app registered it,
     /// and it's on in Login Items.
     pub fn app_state() -> Result<Option<(&'static str, SystemState)>> {
-        Ok(agent_state(APP_LABEL)
-            .filter(|state| !is_installs(state))
-            .map(|state| (APP_LABEL, state)))
+        if let Some(state) = agent_state(APP_LABEL).filter(|state| !is_installs(state)) {
+            return Ok(Some((APP_LABEL, state)));
+        }
+        // PinkVault's app had 0.7 and 0.8's `install` label, so only one not defined here.
+        Ok(OLD_APP_LABELS.into_iter().find_map(|label| {
+            let state = agent_state(label).filter(|state| !is_defined_here(label, state))?;
+            Some((label, state))
+        }))
     }
 
     /// Unloads the agent `label`, and waits for launchd to let go of it.
@@ -523,6 +622,33 @@ mod system {
         Ok(())
     }
 
+    /// Stops and removes the agents with an old name that are here. Whether there were any.
+    pub fn remove_old() -> Result<bool> {
+        let mut removed = false;
+        for (label, name) in OLD_LABELS {
+            let path = definition_of(label)?;
+            // Only `install`'s. The Mac app's agent while it was PinkVault has the same label, and
+            // stopping it is the app's or the person's call (app_blocks_move).
+            let loaded = agent_state(label).is_some_and(|state| is_defined_here(label, &state));
+            if !loaded && !path.exists() {
+                continue;
+            }
+            if loaded {
+                unload(label)?;
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).with_context(|| format!("can't remove {}", path.display()));
+                }
+            }
+            println!("Stopped and removed {name}'s service ({label}).");
+            removed = true;
+        }
+        Ok(removed)
+    }
+
     pub fn where_it_logs() -> String {
         match log_path() {
             Ok(path) => format!("Its log is {}.", path.display()),
@@ -532,10 +658,10 @@ mod system {
 
     pub fn after_install() -> Result<()> {
         println!(
-            "macOS may show \"Background Items Added\", and ask whether pinkvault may find \
+            "macOS may show \"Background Items Added\", and ask whether kist may find \
              devices on your local network. Allow it, or this Mac can't sync. With the firewall \
-             on, it also asks whether pinkvault may accept incoming connections. A new build \
-             of pinkvault asks again."
+             on, it also asks whether kist may accept incoming connections. A new build \
+             of kist asks again."
         );
         Ok(())
     }
@@ -546,7 +672,7 @@ mod system {
     use super::*;
 
     /// The systemd user unit.
-    const UNIT: &str = "pinkvault.service";
+    const UNIT: &str = "kist.service";
 
     fn definition_of(unit: &str) -> Result<PathBuf> {
         let config = match std::env::var_os("XDG_CONFIG_HOME") {
@@ -562,8 +688,23 @@ mod system {
         definition_of(UNIT)
     }
 
+    pub fn old_definition_paths() -> Result<Vec<(PathBuf, &'static str)>> {
+        OLD_UNITS
+            .into_iter()
+            .map(|(unit, name)| Ok((definition_of(unit)?, name)))
+            .collect()
+    }
+
     pub fn render(definition: &Definition) -> Result<String> {
         Ok(unit(definition))
+    }
+
+    /// Whether a definition runs `exe`.
+    pub fn runs(definition: &str, exe: &str) -> bool {
+        definition.contains(&format!(
+            "ExecStart={} service\n",
+            systemd_quote(exe).replace('$', "$$")
+        ))
     }
 
     pub fn systemctl(args: &[&str]) -> Result<()> {
@@ -575,7 +716,7 @@ mod system {
         if message.contains("Failed to connect to bus") || message.contains("No medium found") {
             bail!(
                 "there's no systemd user instance here, as in some WSL setups. Start \
-                 `pinkvault service` another way"
+                 `kist service` another way"
             );
         }
         bail!("systemctl --user {} failed: {message}", args.join(" "))
@@ -619,13 +760,39 @@ mod system {
         Ok(())
     }
 
+    /// Stops and removes the units with an old name that are here. Whether there were any.
+    pub fn remove_old() -> Result<bool> {
+        let mut removed = false;
+        for (unit, name) in OLD_UNITS {
+            let path = definition_of(unit)?;
+            let loaded = unit_state(unit)?.loaded;
+            if !loaded && !path.exists() {
+                continue;
+            }
+            if loaded {
+                systemctl(&["disable", "--now", unit])?;
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).with_context(|| format!("can't remove {}", path.display()));
+                }
+            }
+            systemctl(&["daemon-reload"])?;
+            println!("Stopped and removed {name}'s service ({unit}).");
+            removed = true;
+        }
+        Ok(removed)
+    }
+
     /// There's no Mac app here.
     pub fn app_state() -> Result<Option<(&'static str, SystemState)>> {
         Ok(None)
     }
 
     pub fn where_it_logs() -> String {
-        "Its log: `journalctl --user -u pinkvault`.".to_owned()
+        "Its log: `journalctl --user -u kist`.".to_owned()
     }
 
     pub fn after_install() -> Result<()> {
@@ -655,8 +822,16 @@ mod system {
         unsupported()
     }
 
+    pub fn old_definition_paths() -> Result<Vec<(PathBuf, &'static str)>> {
+        unsupported()
+    }
+
     pub fn render(_: &Definition) -> Result<String> {
         unsupported()
+    }
+
+    pub fn runs(_: &str, _: &str) -> bool {
+        false
     }
 
     pub fn system_state() -> Result<SystemState> {
@@ -669,6 +844,10 @@ mod system {
 
     pub fn stop() -> Result<()> {
         unsupported()
+    }
+
+    pub fn remove_old() -> Result<bool> {
+        Ok(false)
     }
 
     pub fn app_state() -> Result<Option<(&'static str, SystemState)>> {
@@ -687,7 +866,8 @@ mod system {
 #[cfg(target_os = "linux")]
 use system::systemctl;
 use system::{
-    after_install, app_state, definition_path, render, start, stop, system_state, where_it_logs,
+    after_install, app_state, definition_path, old_definition_paths, remove_old, render, runs,
+    start, stop, system_state, where_it_logs,
 };
 
 #[cfg(test)]
@@ -698,16 +878,16 @@ mod tests {
     fn a_homebrew_keg_is_started_through_opt() {
         for (keg, opt) in [
             (
-                "/opt/homebrew/Cellar/pinkvault/0.6.0_1/bin/pinkvault",
-                "/opt/homebrew/opt/pinkvault/bin/pinkvault",
+                "/opt/homebrew/Cellar/kist/0.6.0_1/bin/kist",
+                "/opt/homebrew/opt/kist/bin/kist",
             ),
             (
-                "/usr/local/Cellar/pinkvault/0.7.0/bin/pinkvault",
-                "/usr/local/opt/pinkvault/bin/pinkvault",
+                "/usr/local/Cellar/kist/0.7.0/bin/kist",
+                "/usr/local/opt/kist/bin/kist",
             ),
             (
-                "/home/linuxbrew/.linuxbrew/Cellar/pinkvault/0.6.0/bin/pinkvault",
-                "/home/linuxbrew/.linuxbrew/opt/pinkvault/bin/pinkvault",
+                "/home/linuxbrew/.linuxbrew/Cellar/kist/0.6.0/bin/kist",
+                "/home/linuxbrew/.linuxbrew/opt/kist/bin/kist",
             ),
         ] {
             assert_eq!(
@@ -716,11 +896,11 @@ mod tests {
             );
         }
         for elsewhere in [
-            "/Users/me/.cargo/bin/pinkvault",
-            "/Users/me/.local/bin/pinkvault",
-            "/opt/homebrew/Cellar/pinkvault/0.6.0/libexec/pinkvault",
-            "/Cellar/x/bin/pinkvault",
-            "pinkvault",
+            "/Users/me/.cargo/bin/kist",
+            "/Users/me/.local/bin/kist",
+            "/opt/homebrew/Cellar/kist/0.6.0/libexec/kist",
+            "/Cellar/x/bin/kist",
+            "kist",
         ] {
             assert_eq!(homebrew_opt(Path::new(elsewhere)), None, "{elsewhere}");
         }
@@ -734,18 +914,18 @@ mod tests {
         let prefix = tempfile::tempdir().unwrap();
         let prefix = fs::canonicalize(prefix.path()).unwrap();
         let keg = |version: &str| {
-            let bin = prefix.join("Cellar/pinkvault").join(version).join("bin");
+            let bin = prefix.join("Cellar/kist").join(version).join("bin");
             fs::create_dir_all(&bin).unwrap();
-            fs::write(bin.join("pinkvault"), "").unwrap();
-            bin.join("pinkvault")
+            fs::write(bin.join("kist"), "").unwrap();
+            bin.join("kist")
         };
         let old = keg("0.6.0");
         let new = keg("0.7.0");
         fs::create_dir_all(prefix.join("opt")).unwrap();
-        let opt = prefix.join("opt/pinkvault");
-        std::os::unix::fs::symlink("../Cellar/pinkvault/0.6.0", &opt).unwrap();
+        let opt = prefix.join("opt/kist");
+        std::os::unix::fs::symlink("../Cellar/kist/0.6.0", &opt).unwrap();
 
-        let through_opt = prefix.join("opt/pinkvault/bin/pinkvault");
+        let through_opt = prefix.join("opt/kist/bin/kist");
         assert_eq!(stable(&old), through_opt);
         assert_eq!(stable(&new), new);
         fs::remove_file(&opt).unwrap();
@@ -762,19 +942,19 @@ mod tests {
     #[test]
     fn the_plist_runs_this_binary() {
         let plist = plist(
-            &definition("/Users/me/.cargo/bin/pinkvault", None),
-            "/Users/me/Library/Logs/pinkvault-service.log",
+            &definition("/Users/me/.cargo/bin/kist", None),
+            "/Users/me/Library/Logs/kist-service.log",
         );
-        assert!(plist.contains("<string>com.abyssinialabs.pinkvault.service</string>"));
+        assert!(plist.contains("<string>com.abyssinialabs.kist.service</string>"));
         assert!(plist.contains(
-            "\t\t<string>/Users/me/.cargo/bin/pinkvault</string>\n\t\t<string>service</string>"
+            "\t\t<string>/Users/me/.cargo/bin/kist</string>\n\t\t<string>service</string>"
         ));
         assert!(plist.contains("<key>KeepAlive</key>\n\t<true/>"));
         assert!(plist.contains("<integer>30</integer>"));
-        assert!(!plist.contains("PINKVAULT_HOME"));
+        assert!(!plist.contains("KIST_HOME"));
         assert_eq!(
             plist
-                .matches("/Users/me/Library/Logs/pinkvault-service.log")
+                .matches("/Users/me/Library/Logs/kist-service.log")
                 .count(),
             2
         );
@@ -783,24 +963,19 @@ mod tests {
     #[test]
     fn the_plist_escapes_paths_and_carries_the_vault_home() {
         let plist = plist(
-            &definition(
-                "/Users/me/A & B <x>/pinkvault",
-                Some("/Users/me/vault & co"),
-            ),
+            &definition("/Users/me/A & B <x>/kist", Some("/Users/me/vault & co")),
             "/tmp/log",
         );
-        assert!(plist.contains("<string>/Users/me/A &amp; B &lt;x&gt;/pinkvault</string>"));
+        assert!(plist.contains("<string>/Users/me/A &amp; B &lt;x&gt;/kist</string>"));
         assert!(
-            plist.contains(
-                "<key>PINKVAULT_HOME</key>\n\t\t<string>/Users/me/vault &amp; co</string>"
-            )
+            plist.contains("<key>KIST_HOME</key>\n\t\t<string>/Users/me/vault &amp; co</string>")
         );
     }
 
     #[test]
     fn the_unit_runs_this_binary() {
-        let unit = unit(&definition("/home/me/.cargo/bin/pinkvault", None));
-        assert!(unit.contains("ExecStart=\"/home/me/.cargo/bin/pinkvault\" service\n"));
+        let unit = unit(&definition("/home/me/.cargo/bin/kist", None));
+        assert!(unit.contains("ExecStart=\"/home/me/.cargo/bin/kist\" service\n"));
         assert!(unit.contains("Restart=on-failure\nRestartSec=30\n"));
         assert!(unit.contains("After=network-online.target\n"));
         assert!(unit.contains("[Install]\nWantedBy=default.target\n"));
@@ -810,23 +985,32 @@ mod tests {
     #[test]
     fn the_unit_quotes_paths_and_carries_the_vault_home() {
         let unit = unit(&definition(
-            "/home/me/my \"tools\" 100%/$bin\\pinkvault",
+            "/home/me/my \"tools\" 100%/$bin\\kist",
             Some("/home/me/vault 50%"),
         ));
-        assert!(unit.contains(
-            "ExecStart=\"/home/me/my \\\"tools\\\" 100%%/$$bin\\\\pinkvault\" service\n"
-        ));
-        assert!(unit.contains("Environment=\"PINKVAULT_HOME=/home/me/vault 50%%\"\n"));
+        assert!(
+            unit.contains("ExecStart=\"/home/me/my \\\"tools\\\" 100%%/$$bin\\\\kist\" service\n")
+        );
+        assert!(unit.contains("Environment=\"KIST_HOME=/home/me/vault 50%%\"\n"));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_definition_names_the_binary_it_runs() {
+        let exe = "/Users/me/A & B \"100%\"/$bin/kist";
+        let written = render(&definition(exe, None)).unwrap();
+        assert!(runs(&written, exe));
+        assert!(!runs(&written, "/Users/me/A & B \"100%\"/$bin/latem-vault"));
     }
 
     #[test]
     fn launchd_state_reads_the_top_level() {
-        let print = "gui/501/com.abyssinialabs.pinkvault.service = {\n\
+        let print = "gui/501/com.abyssinialabs.kist.service = {\n\
                      \tactive count = 2\n\
-                     \tpath = /Users/me/Library/LaunchAgents/com.abyssinialabs.pinkvault.service.plist\n\
+                     \tpath = /Users/me/Library/LaunchAgents/com.abyssinialabs.kist.service.plist\n\
                      \tstate = running\n\
                      \n\
-                     \tprogram = /Users/me/.cargo/bin/pinkvault\n\
+                     \tprogram = /Users/me/.cargo/bin/kist\n\
                      \tpid = 53589\n\
                      \tendpoints = {\n\
                      \t\tstate = active\n\
@@ -840,21 +1024,21 @@ mod tests {
                 running: true,
                 pid: Some(53589),
                 path: Some(
-                    "/Users/me/Library/LaunchAgents/com.abyssinialabs.pinkvault.service.plist"
+                    "/Users/me/Library/LaunchAgents/com.abyssinialabs.kist.service.plist"
                         .to_owned()
                 ),
             }
         );
-        let app = "gui/501/com.abyssinialabs.pinkvault.service = {\n\
+        let app = "gui/501/com.abyssinialabs.kist.service = {\n\
                    \tpath = (submitted by smd.539)\n\
                    \tstate = running\n\
-                   \tparent bundle identifier = com.abyssinialabs.pinkvault\n\
+                   \tparent bundle identifier = com.abyssinialabs.kist\n\
                    }\n";
         assert_eq!(
             launchd_state(app).path.as_deref(),
             Some("(submitted by smd.539)")
         );
-        let waiting = "gui/501/com.abyssinialabs.pinkvault.service = {\n\tstate = waiting\n}\n";
+        let waiting = "gui/501/com.abyssinialabs.kist.service = {\n\tstate = waiting\n}\n";
         assert_eq!(
             launchd_state(waiting),
             SystemState {

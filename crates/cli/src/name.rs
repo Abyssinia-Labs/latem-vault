@@ -1,12 +1,13 @@
-//! The name the person typed for this command, which hints use: someone who typed `pink` is told
-//! to run `pink service install`. Homebrew and the release archives put in `pink` as a link to
-//! `pinkvault`. Any other name, such as a copy renamed by hand, gets `pinkvault`, the name latem
-//! looks for.
+//! The name the person typed for this command, which hints use. `kist` has no short name, so
+//! hints name `kist`; the list of short names ([`SHORT`]) is kept for when one has. Any other
+//! name, such as a copy renamed by hand, gets `kist`, the name latem looks for. So do the old
+//! names, `pinkvault` and its short name `pink`, which Homebrew and the release archives link to
+//! `kist` for one release, and which say so first ([`old_name_notice`]).
 //!
-//! Messages are written naming `` `pinkvault …` `` and pass through [`hint`] on their way out:
+//! Messages are written naming `` `kist …` `` and pass through [`hint`] on their way out:
 //! errors in `main`, help when the command line is parsed, and other output through [`say!`] and
 //! [`esay!`]. Where the name is the program itself rather than a command to type, such as a
-//! version line or what macOS asks about, it stays `pinkvault`.
+//! version line or what macOS asks about, it stays `kist`.
 
 use std::borrow::Cow;
 use std::ffi::OsStr;
@@ -14,11 +15,17 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 /// The binary's own name.
-pub const FULL: &str = "pinkvault";
+pub const FULL: &str = "kist";
 
-/// The short names, as latem has `ltm`. The same list is in release.yml's archive step, the
-/// test that runs them (tests/cli.rs) and the README, and the tap's formula links them.
-const SHORT: [&str; 1] = ["pink"];
+/// The short names, as latem has `ltm`. `kist` has none: four letters are short enough. A short
+/// name would also go in release.yml's archive step, tests/cli.rs, the README and the tap's
+/// formula.
+const SHORT: [&str; 0] = [];
+
+/// The command's names before 0.9: PinkVault's `pinkvault`, and `pink` for short. Release
+/// archives and the tap link them to this binary for one release, and they go when the old names
+/// do (OV-22).
+pub const OLD: [&str; 2] = ["pinkvault", "pink"];
 
 /// The name to put in hints for a program run as `argv0`.
 pub fn chosen(argv0: Option<&OsStr>) -> &'static str {
@@ -31,10 +38,29 @@ pub fn chosen(argv0: Option<&OsStr>) -> &'static str {
         .unwrap_or(FULL)
 }
 
+/// The old name a program run as `argv0` was run by, if it was.
+fn old(argv0: Option<&OsStr>) -> Option<&'static str> {
+    let file = file_name(argv0)?;
+    OLD.into_iter().find(|old| *old == file)
+}
+
 /// The file name in `argv0`, without the `.exe` that the name typed on Windows doesn't have.
 fn file_name(argv0: Option<&OsStr>) -> Option<String> {
     let file = Path::new(argv0?).file_name()?.to_string_lossy();
     Some(file.strip_suffix(".exe").unwrap_or(&file).to_owned())
+}
+
+/// What to say on stderr when this process was run by an old name: that it's `kist` now,
+/// and the old name goes in the next release.
+pub fn old_name_notice() -> Option<String> {
+    notice_for(std::env::args_os().next().as_deref())
+}
+
+fn notice_for(argv0: Option<&OsStr>) -> Option<String> {
+    let old = old(argv0)?;
+    Some(format!(
+        "`{old}` is now `kist`. The old name works until the next release."
+    ))
 }
 
 /// The name this process was run as, for hints.
@@ -49,12 +75,12 @@ pub fn hint(text: &str) -> Cow<'_, str> {
 }
 
 fn hint_as<'a>(text: &'a str, name: &str) -> Cow<'a, str> {
-    if name == FULL || !text.contains("`pinkvault") {
+    if name == FULL || !text.contains("`kist") {
         return Cow::Borrowed(text);
     }
     Cow::Owned(
-        text.replace("`pinkvault ", &format!("`{name} "))
-            .replace("`pinkvault`", &format!("`{name}`")),
+        text.replace("`kist ", &format!("`{name} "))
+            .replace("`kist`", &format!("`{name}`")),
     )
 }
 
@@ -75,7 +101,7 @@ macro_rules! esay {
 pub(crate) use {esay, say};
 
 /// The command line's definition, with the person's name for it in usage lines and in the
-/// commands its help names. `--version` still says `pinkvault`.
+/// commands its help names. `--version` still says `kist`.
 pub fn command(command: clap::Command) -> clap::Command {
     rename(command.bin_name(typed()), typed())
 }
@@ -139,41 +165,68 @@ mod tests {
     }
 
     #[test]
-    fn any_other_name_is_pinkvault() {
-        assert_eq!(chosen(Some(OsStr::new("pinkvault"))), FULL);
-        assert_eq!(chosen(Some(OsStr::new("/usr/local/bin/pinkvault"))), FULL);
-        assert_eq!(chosen(Some(OsStr::new("pinkvault.exe"))), FULL);
-        assert_eq!(chosen(Some(OsStr::new("/home/me/bin/my-vault"))), FULL);
+    fn any_other_name_is_kist() {
+        assert_eq!(chosen(Some(OsStr::new("kist"))), FULL);
+        assert_eq!(chosen(Some(OsStr::new("/usr/local/bin/kist"))), FULL);
+        assert_eq!(chosen(Some(OsStr::new("kist.exe"))), FULL);
+        for old in OLD {
+            assert_eq!(chosen(Some(OsStr::new(old))), FULL);
+        }
         assert_eq!(chosen(Some(OsStr::new(""))), FULL);
         assert_eq!(chosen(None), FULL);
     }
 
     #[test]
+    fn an_old_name_says_it_is_kist_now() {
+        for (typed, old) in [
+            ("pinkvault", "pinkvault"),
+            ("/opt/homebrew/bin/pinkvault", "pinkvault"),
+            ("pink", "pink"),
+            ("/home/me/.local/bin/pink", "pink"),
+            ("pinkvault.exe", "pinkvault"),
+        ] {
+            let notice = notice_for(Some(OsStr::new(typed))).unwrap();
+            assert!(
+                notice.starts_with(&format!("`{old}` is now `kist`")),
+                "{notice}"
+            );
+        }
+        for typed in [
+            "kist",
+            "latem-vault",
+            "openvault",
+            "latem",
+            "pinkvault2",
+            "",
+        ] {
+            assert_eq!(notice_for(Some(OsStr::new(typed))), None, "{typed}");
+        }
+        assert_eq!(notice_for(None), None);
+    }
+
+    #[test]
     fn hints_name_the_command_as_typed() {
         assert_eq!(
-            hint_as("run `pinkvault service install` here", "pink"),
-            "run `pink service install` here"
+            hint_as("run `kist service install` here", "k"),
+            "run `k service install` here"
         );
         assert_eq!(
-            hint_as("run `pinkvault join` and `pinkvault approve` again", "pink"),
-            "run `pink join` and `pink approve` again"
+            hint_as("run `kist join` and `kist approve` again", "k"),
+            "run `k join` and `k approve` again"
         );
-        assert_eq!(
-            hint_as("any `pinkvault` command", "pink"),
-            "any `pink` command"
-        );
+        assert_eq!(hint_as("any `kist` command", "k"), "any `k` command");
     }
 
     #[test]
     fn the_program_itself_keeps_its_name() {
         for text in [
-            "The service is running: pinkvault 0.7.0, pid 7.",
-            "macOS asks whether pinkvault may find devices on your local network",
-            "Written to ~/.pinkvault/keys",
+            "The service is running: kist 0.9.0, pid 7.",
+            "macOS asks whether kist may find devices on your local network",
+            "Written to ~/.kist/keys",
         ] {
-            assert!(matches!(hint_as(text, "pink"), Cow::Borrowed(t) if t == text));
+            assert!(matches!(hint_as(text, "k"), Cow::Borrowed(t) if t == text));
         }
-        let text = "run `pinkvault init`";
+        let text = "run `kist init`";
         assert!(matches!(hint_as(text, FULL), Cow::Borrowed(t) if t == text));
     }
 }

@@ -1,6 +1,6 @@
 [package]
-name = "pinkvault-crypto"
-description = "PinkVault's cryptographic building blocks."
+name = "kist-crypto"
+description = "Kist's cryptographic building blocks."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

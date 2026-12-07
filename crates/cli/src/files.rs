@@ -10,15 +10,15 @@ use std::process::{self, ExitCode};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use pinkvault_core::file::{Content, Manifest};
-use pinkvault_core::membership::Scope;
-use pinkvault_core::names::{self, is_env_name};
-use pinkvault_core::{Kind, Placement};
-use pinkvault_service::api::{Item, Request, Response};
-use pinkvault_service::files::{
+use kist_core::file::{Content, Manifest};
+use kist_core::membership::Scope;
+use kist_core::names::{self, is_env_name};
+use kist_core::{Kind, Placement};
+use kist_service::api::{Item, Request, Response};
+use kist_service::files::{
     Caller, disk_encryption, seal_file, size_label, write_contents, write_file, write_out,
 };
-use pinkvault_service::handler::unexpected;
+use kist_service::handler::unexpected;
 
 use crate::{Access, Home};
 
@@ -60,7 +60,7 @@ impl Access {
         }
         bail!(
             "{missing} {chunks} of {collection}/{name} aren't on this device; start the service \
-             (`pinkvault service`) to fetch them from your other devices"
+             (`kist service`) to fetch them from your other devices"
         )
     }
 
@@ -211,7 +211,7 @@ pub fn import(
     }
     if written > 0 {
         crate::name::say!(
-            "The originals are still in {}. Delete them once `pinkvault list {collection}` \
+            "The originals are still in {}. Delete them once `kist list {collection}` \
              shows what you expect.",
             path.display()
         );
@@ -594,11 +594,11 @@ pub fn file_var(name: &str) -> String {
 struct PrivateDir(PathBuf);
 
 impl PrivateDir {
-    /// `pinkvault-<purpose>-<random>` in the user's temporary directory.
+    /// `kist-<purpose>-<random>` in the user's temporary directory.
     fn create(purpose: &str) -> Result<Self> {
         let name = format!(
-            "pinkvault-{purpose}-{}",
-            hex(&pinkvault_crypto::random_bytes::<8>()[..])
+            "kist-{purpose}-{}",
+            hex(&kist_crypto::random_bytes::<8>()[..])
         );
         let path = std::env::temp_dir().join(name);
         let mut builder = fs::DirBuilder::new();

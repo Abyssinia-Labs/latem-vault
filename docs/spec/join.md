@@ -15,8 +15,8 @@ All integers are big-endian.
 ## Commands
 
 ```
-pinkvault join [--name <name>] [--keys <backend>]       on the new device
-pinkvault approve [--write|--read|--hold <collection>]...   on an admin device
+kist join [--name <name>] [--keys <backend>]       on the new device
+kist approve [--write|--read|--hold <collection>]...   on an admin device
 ```
 
 **join**
@@ -29,8 +29,8 @@ pinkvault approve [--write|--read|--hold <collection>]...   on an admin device
 **approve**
 - Looks for devices waiting to join on the local network for up to 15 seconds. It picks the device itself if there is only one, and otherwise asks which.
 - Asks for that device's code and shows the device for review.
-- Scopes come from its flags. A device approved without any has none until `pinkvault scope` sets them.
-- While `pinkvault service` runs, it asks the service, which checks the code and signs (service.md, for apps). Otherwise it opens the vault itself and runs its own endpoint, which mDNS doesn't announce.
+- Scopes come from its flags. A device approved without any has none until `kist scope` sets them.
+- While `kist service` runs, it asks the service, which checks the code and signs (service.md, for apps). Otherwise it opens the vault itself and runs its own endpoint, which mDNS doesn't announce.
 - A vault without a membership log yet can't approve anyone. Creating a collection starts the log (membership.md, creating a vault).
 
 ## Finding the device
@@ -158,7 +158,7 @@ The joiner accepts the vault only if both of these hold:
 - It writes its store in one transaction: the vault id, the log and its state, and the grants.
 - It sends joined.
 - From then on it is an ordinary device and syncs records with any peer (sync.md).
-- Until its first sync it has no records, so no collection names either: `pinkvault collections` lists none, while `pinkvault devices` already lists the vault's devices. Since 0.5.9 `collections` then says how many it may read and what syncing needs (service.md, the CLI), and `join` ends by saying to start the service with `pinkvault service install`, which on a Mac asks for local network access.
+- Until its first sync it has no records, so no collection names either: `kist collections` lists none, while `kist devices` already lists the vault's devices. Since 0.5.9 `collections` then says how many it may read and what syncing needs (service.md, the CLI), and `join` ends by saying to start the service with `kist service install`, which on a Mac asks for local network access.
 
 ## Not in v1
 

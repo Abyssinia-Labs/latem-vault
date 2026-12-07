@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::path::Path;
 
-use pinkvault_core::membership::{LogEntry, Membership};
-use pinkvault_core::{Error, Result, VaultId};
-use pinkvault_crypto::hash::Hash;
-use pinkvault_net::EndpointKey;
+use kist_core::membership::{LogEntry, Membership};
+use kist_core::{Error, Result, VaultId};
+use kist_crypto::hash::Hash;
+use kist_net::EndpointKey;
 use rusqlite::{Connection, OptionalExtension, params};
 
 const SCHEMA: &str = "

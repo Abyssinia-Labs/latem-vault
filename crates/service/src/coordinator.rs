@@ -6,12 +6,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pinkvault_core::Vault;
-use pinkvault_keystore::Keys;
-use pinkvault_net::Node;
-use pinkvault_net::coord::{self, Address};
-use pinkvault_net::frame::Reason;
-use pinkvault_net::sync::{Notice, SyncError};
+use kist_core::Vault;
+use kist_keystore::Keys;
+use kist_net::Node;
+use kist_net::coord::{self, Address};
+use kist_net::frame::Reason;
+use kist_net::sync::{Notice, SyncError};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tracing::{debug, info, warn};

@@ -9,23 +9,23 @@ use std::time::Duration;
 
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointId};
-use pinkvault_core::VaultId;
-use pinkvault_core::grant::Grant;
-use pinkvault_core::join::JoinRequest;
-use pinkvault_core::membership::{DeviceName, LogEntry};
-use pinkvault_crypto::VerifyingKey;
-use pinkvault_crypto::hash::Hash;
-use pinkvault_crypto::pake::{self, JoinKeys, Pake, Side};
+use kist_core::VaultId;
+use kist_core::grant::Grant;
+use kist_core::join::JoinRequest;
+use kist_core::membership::{DeviceName, LogEntry};
+use kist_crypto::VerifyingKey;
+use kist_crypto::hash::Hash;
+use kist_crypto::pake::{self, JoinKeys, Pake, Side};
 use tokio::time::{Instant, timeout, timeout_at};
 
-use pinkvault_core::sets::SetId;
+use kist_core::sets::SetId;
 
 use crate::EndpointKey;
 use crate::frame::{self, FrameError, Reason};
 use crate::wire::{self, ITEMS, LOG_BATCH, LOG_ENTRIES, LOG_REQUEST};
 
-/// Frozen in [`pinkvault_crypto::frozen`]: it never changes, whatever the product is called.
-pub const ALPN: &[u8] = pinkvault_crypto::frozen::ALPN_JOIN;
+/// Frozen in [`kist_crypto::frozen`]: it never changes, whatever the product is called.
+pub const ALPN: &[u8] = kist_crypto::frozen::ALPN_JOIN;
 
 const PAKE: u8 = 0x20;
 const CONFIRM: u8 = 0x21;
@@ -51,7 +51,7 @@ pub enum JoinError {
     #[error("can't connect: {0}")]
     Connect(String),
     #[error(transparent)]
-    Core(#[from] pinkvault_core::Error),
+    Core(#[from] kist_core::Error),
 }
 
 /// What a joining device announces on mDNS (join.md, finding the device). Nothing in it is
@@ -97,7 +97,7 @@ impl AdminSession {
         let admin_transport = transport_key(endpoint.id().as_bytes());
         let joiner_transport = transport_key(&joiner);
         let (pake, message) = Pake::start(Side::Admin, code, &admin_transport, &joiner_transport)
-            .map_err(pinkvault_core::Error::from)?;
+            .map_err(kist_core::Error::from)?;
         let (mut send, mut recv) = timeout(STEP, connection.open_bi())
             .await
             .map_err(|_| JoinError::Timeout)?
@@ -217,7 +217,7 @@ impl JoinerSession {
             .map_err(|_| JoinError::Timeout)?
             .map_err(|e| JoinError::Connect(e.to_string()))?;
         let (pake, message) = Pake::start(Side::Joiner, code, &admin_transport, &joiner_transport)
-            .map_err(pinkvault_core::Error::from)?;
+            .map_err(kist_core::Error::from)?;
         frame::write(&mut send, PAKE, &message).await?;
         let keys = finish_pake(pake, &mut recv).await?;
         frame::write(&mut send, CONFIRM, &keys.joiner_confirm[..]).await?;
@@ -308,7 +308,7 @@ impl JoinerSession {
         let grants = items
             .into_iter()
             .map(Grant::from_bytes)
-            .collect::<pinkvault_core::Result<_>>()?;
+            .collect::<kist_core::Result<_>>()?;
         Ok((log, grants))
     }
 
@@ -331,7 +331,7 @@ impl JoinerSession {
 async fn finish_pake(pake: Pake, recv: &mut RecvStream) -> Result<JoinKeys, JoinError> {
     let (kind, message) = step(recv).await?;
     expect(kind, PAKE)?;
-    Ok(pake.finish(&message).map_err(pinkvault_core::Error::from)?)
+    Ok(pake.finish(&message).map_err(kist_core::Error::from)?)
 }
 
 /// Reads the next message, within [`STEP`].
@@ -352,9 +352,9 @@ fn expect(kind: u8, expected: u8) -> Result<(), JoinError> {
 
 #[cfg(test)]
 mod tests {
-    use pinkvault_core::membership::Scope;
-    use pinkvault_core::{DeviceId, Kind, SoftwareKeys, Vault, transport_seed};
-    use pinkvault_crypto::RecoveryKey;
+    use kist_core::membership::Scope;
+    use kist_core::{DeviceId, Kind, SoftwareKeys, Vault, transport_seed};
+    use kist_crypto::RecoveryKey;
 
     use super::*;
     use crate::{Node, Options};

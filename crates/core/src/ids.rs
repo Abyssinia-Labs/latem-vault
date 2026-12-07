@@ -11,7 +11,7 @@ macro_rules! id_type {
 
         impl $name {
             pub fn random() -> Self {
-                Self(*pinkvault_crypto::random_bytes())
+                Self(*kist_crypto::random_bytes())
             }
 
             pub const fn from_bytes(bytes: [u8; 16]) -> Self {

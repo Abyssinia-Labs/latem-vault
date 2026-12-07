@@ -1,4 +1,4 @@
-//! Since 0.8 a vault still in `~/.latem-vault` or `~/.openvault`, where it was before 0.7, isn't
+//! A vault still in `~/.latem-vault` or `~/.openvault`, where it was before 0.7, isn't
 //! moved: commands stop and say which directory to move (old_home.rs). Each test has a temporary
 //! `HOME` with no vault variable set.
 #![cfg(unix)]
@@ -29,7 +29,7 @@ impl Home {
         let dir = self.path(dir);
         let init = self
             .command(&["init", "--keys", "software", "--name", "old"])
-            .env("PINKVAULT_HOME", &dir)
+            .env("KIST_HOME", &dir)
             .output()
             .unwrap();
         assert!(init.status.success(), "{}", stderr(&init));
@@ -39,7 +39,7 @@ impl Home {
         ] {
             let mut child = self
                 .command(args)
-                .env("PINKVAULT_HOME", &dir)
+                .env("KIST_HOME", &dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -61,20 +61,17 @@ impl Home {
     }
 
     fn new_dir(&self) -> PathBuf {
-        self.path(".pinkvault")
+        self.path(".kist")
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pinkvault"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kist"));
         command
             .args(args)
-            .env_remove("PINKVAULT_HOME")
+            .env_remove("KIST_HOME")
             .env_remove("XDG_CONFIG_HOME")
             .env("HOME", self.dir.path())
-            .env(
-                "PINKVAULT_MDNS_SERVICE",
-                format!("ovm-{:x}", std::process::id()),
-            )
+            .env("KIST_MDNS_SERVICE", format!("ovm-{:x}", std::process::id()))
             .stdin(Stdio::null());
         command
     }
@@ -125,9 +122,9 @@ fn an_old_directory_is_named_and_left_where_it_is() {
             assert_eq!(
                 why,
                 format!(
-                    "pinkvault: the vault is still in ~/{old}, and since 0.8 pinkvault looks for \
-                     it only in ~/.pinkvault. Stop any service that runs for it, move it with \
-                     `mv ~/{old} ~/.pinkvault`, then run `pinkvault service install`\n"
+                    "kist: the vault is still in ~/{old}, from before 0.7, and kist looks \
+                     for it only in ~/.kist. Stop any service that runs for it, move it with \
+                     `mv ~/{old} ~/.kist`, then run `kist service install`\n"
                 ),
                 "{args:?}"
             );
@@ -149,9 +146,9 @@ fn two_old_directories_are_both_named() {
     let why = home.fail(&["get", "latem/A"]);
     assert!(
         why.starts_with(
-            "pinkvault: ~/.latem-vault and ~/.openvault are both here, and since 0.8 pinkvault \
-             looks for the vault only in ~/.pinkvault. Check which one is the vault you use with \
-             `PINKVAULT_HOME=~/.latem-vault pinkvault devices`"
+            "kist: ~/.latem-vault and ~/.openvault are both here, from before 0.7, and kist \
+             looks for the vault only in ~/.kist. Check which one is the vault you use with \
+             `KIST_HOME=~/.latem-vault kist devices`"
         ),
         "{why}"
     );
@@ -159,24 +156,24 @@ fn two_old_directories_are_both_named() {
     assert!(!home.new_dir().exists());
 }
 
-/// Once `~/.pinkvault` is there, an old directory beside it is left alone, and nothing is said.
+/// Once `~/.kist` is there, an old directory beside it is left alone, and nothing is said.
 #[test]
 fn the_new_directory_wins() {
     let home = Home::with_vault_in(".openvault");
-    home.make_vault(".pinkvault", "2");
+    home.make_vault(".kist", "2");
     let output = home.run(&["get", "latem/A"]);
     assert_eq!(stdout(&output), "2");
     assert_eq!(stderr(&output), "");
     assert!(home.path(".openvault").is_dir());
 }
 
-/// A directory `PINKVAULT_HOME` names is used as it is.
+/// A directory `KIST_HOME` names is used as it is.
 #[test]
 fn a_chosen_directory_is_used_as_it_is() {
     let home = Home::with_vault_in(".latem-vault");
     let output = home
         .command(&["get", "latem/A"])
-        .env("PINKVAULT_HOME", home.path(".latem-vault"))
+        .env("KIST_HOME", home.path(".latem-vault"))
         .output()
         .unwrap();
     assert_eq!(stdout(&output), "1", "{}", stderr(&output));

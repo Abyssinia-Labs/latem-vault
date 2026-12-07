@@ -2,7 +2,7 @@
 //!
 //! The endpoint uses no DNS or pkarr publishing and no port mapping, and no relay unless the
 //! device has a coordinator configured, whose grandfather's relay is then the only one it uses
-//! (coordinator.md). It finds other PinkVault endpoints with mDNS under its own service name;
+//! (coordinator.md). It finds other Kist endpoints with mDNS under its own service name;
 //! which of them are members is for the membership log to say. When mDNS stops, the node starts
 //! it again ([`discovery_watch`]).
 
@@ -35,23 +35,27 @@ use tracing::{info, warn};
 pub use watch::{discovery_stops, discovery_watch};
 
 /// The mDNS service name: endpoints appear as `<endpoint id>._<MDNS_SERVICE>._udp.local.`. Frozen
-/// in [`pinkvault_crypto::frozen`]: it never changes, whatever the product is called.
-pub const MDNS_SERVICE: &str = pinkvault_crypto::frozen::MDNS_SERVICE;
+/// in [`kist_crypto::frozen`]: it never changes, whatever the product is called.
+pub const MDNS_SERVICE: &str = kist_crypto::frozen::MDNS_SERVICE;
 
 /// Names another mDNS service for this process's endpoints, so that they find only endpoints
 /// started with the same name. Tests set it, so their devices never meet the real ones on the
 /// network, nor a real app see their joiners (service.md, finding devices).
-pub const MDNS_SERVICE_VAR: &str = "PINKVAULT_MDNS_SERVICE";
+pub const MDNS_SERVICE_VAR: &str = "KIST_MDNS_SERVICE";
+/// [`MDNS_SERVICE_VAR`]'s earlier names: 0.7 and 0.8's. Still read for one release.
+pub const OLD_MDNS_SERVICE_VARS: [&str; 1] = ["PINKVAULT_MDNS_SERVICE"];
 
-/// The mDNS service name endpoints use: [`MDNS_SERVICE_VAR`]'s, if it's set, else
-/// [`MDNS_SERVICE`].
+/// The mDNS service name endpoints use: [`MDNS_SERVICE_VAR`]'s, if it's set, else the first of
+/// [`OLD_MDNS_SERVICE_VARS`] that is, else [`MDNS_SERVICE`].
 pub fn mdns_service() -> String {
     mdns_service_from(|name| std::env::var(name).ok())
 }
 
 /// [`mdns_service`], with `var` for the environment.
 fn mdns_service_from(var: impl Fn(&str) -> Option<String>) -> String {
-    var(MDNS_SERVICE_VAR)
+    std::iter::once(MDNS_SERVICE_VAR)
+        .chain(OLD_MDNS_SERVICE_VARS)
+        .find_map(var)
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| MDNS_SERVICE.to_owned())
 }
@@ -79,7 +83,7 @@ const RESTART_SETTLED: Duration = Duration::from_secs(10 * 60);
 /// An endpoint id: the Ed25519 public key of a device's transport key.
 pub type EndpointKey = [u8; 32];
 
-/// A change in which PinkVault endpoints mDNS can see.
+/// A change in which Kist endpoints mDNS can see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     Visible(EndpointKey),
@@ -217,7 +221,7 @@ impl Node {
         *self.endpoint.id().as_bytes()
     }
 
-    /// The PinkVault endpoints mDNS can see now, members or not.
+    /// The Kist endpoints mDNS can see now, members or not.
     pub fn visible(&self) -> BTreeSet<EndpointKey> {
         self.visible
             .lock()
@@ -497,16 +501,21 @@ mod tests {
     }
 
     #[test]
-    fn the_variable_names_another_service() {
-        let with = |value: Option<&'static str>| {
+    fn the_old_mdns_variables_are_still_read() {
+        let with = |vars: &'static [(&'static str, &'static str)]| {
             mdns_service_from(|name| {
-                assert_eq!(name, MDNS_SERVICE_VAR);
-                value.map(str::to_owned)
+                vars.iter()
+                    .find(|(var, _)| *var == name)
+                    .map(|(_, value)| (*value).to_owned())
             })
         };
-        assert_eq!(with(None), MDNS_SERVICE);
-        assert_eq!(with(Some("")), MDNS_SERVICE);
-        assert_eq!(with(Some("pv")), "pv");
+        assert_eq!(with(&[]), MDNS_SERVICE);
+        assert_eq!(with(&[("OPENVAULT_MDNS_SERVICE", "ov")]), MDNS_SERVICE);
+        assert_eq!(with(&[("PINKVAULT_MDNS_SERVICE", "pv")]), "pv");
+        assert_eq!(
+            with(&[("PINKVAULT_MDNS_SERVICE", "pv"), ("KIST_MDNS_SERVICE", "k")]),
+            "k"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Security policy
 
-PinkVault is pre-release and hasn't had a security audit. An external audit is planned before the hosted launch (design §18).
+Kist is pre-release and hasn't had a security audit. An external audit is planned before the hosted launch (design §18).
 
 ## Reporting a vulnerability
 

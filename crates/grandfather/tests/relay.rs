@@ -7,16 +7,16 @@ use std::time::Duration;
 
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, Watcher as _};
+use kist_core::join::JoinRequest;
+use kist_core::membership::{DeviceName, Scope};
+use kist_core::{CollectionId, DeviceId, Kind, SoftwareKeys, Vault, VaultId, transport_seed};
+use kist_crypto::RecoveryKey;
+use kist_grandfather::{Certificate, Config, Grandfather, Listen};
+use kist_net::coord::{self, Address};
+use kist_net::frame::Reason;
+use kist_net::sync::{self, Role, SyncError};
+use kist_net::{CaTlsConfig, EndpointAddr, Options, Relay, RelayUrl};
 use n0_future::StreamExt as _;
-use pinkvault_core::join::JoinRequest;
-use pinkvault_core::membership::{DeviceName, Scope};
-use pinkvault_core::{CollectionId, DeviceId, Kind, SoftwareKeys, Vault, VaultId, transport_seed};
-use pinkvault_crypto::RecoveryKey;
-use pinkvault_grandfather::{Certificate, Config, Grandfather, Listen};
-use pinkvault_net::coord::{self, Address};
-use pinkvault_net::frame::Reason;
-use pinkvault_net::sync::{self, Role, SyncError};
-use pinkvault_net::{CaTlsConfig, EndpointAddr, Options, Relay, RelayUrl};
 use tokio::sync::mpsc;
 
 type Store = Mutex<Vault<SoftwareKeys>>;
@@ -144,7 +144,7 @@ fn coordinator(grandfather: &Grandfather) -> Address {
 
 /// An endpoint with direct paths, as a device's service has, for talking to the coordinator.
 async fn direct(seed: &[u8; 32]) -> Endpoint {
-    pinkvault_net::builder(seed, &Options::default())
+    kist_net::builder(seed, &Options::default())
         .unwrap()
         .bind()
         .await
@@ -158,7 +158,7 @@ async fn relay_only(seed: &[u8; 32], relay: &Relay) -> Endpoint {
         relay: Some(relay.clone()),
         ..Options::default()
     };
-    pinkvault_net::builder(seed, &options)
+    kist_net::builder(seed, &options)
         .unwrap()
         .clear_ip_transports()
         .bind()

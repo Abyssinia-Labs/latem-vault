@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pinkvault_crypto::SymmetricKey;
-use pinkvault_crypto::hash::Hash;
+use kist_crypto::SymmetricKey;
+use kist_crypto::hash::Hash;
 use rusqlite::{Transaction, params};
 
 use super::sync::counts;

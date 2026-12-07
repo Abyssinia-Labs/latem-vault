@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, RecvStream, SendStream};
-use pinkvault_net::EndpointKey;
-use pinkvault_net::coord::NO_LOG;
-use pinkvault_net::frame::{self, FrameError, Reason};
-use pinkvault_net::sync::SyncError;
-use pinkvault_net::wire::{self, HELLO, LOG_BATCH, LOG_ENTRIES, LOG_REQUEST};
+use kist_net::EndpointKey;
+use kist_net::coord::NO_LOG;
+use kist_net::frame::{self, FrameError, Reason};
+use kist_net::sync::SyncError;
+use kist_net::wire::{self, HELLO, LOG_BATCH, LOG_ENTRIES, LOG_REQUEST};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tracing::{debug, info, warn};
@@ -203,7 +203,7 @@ impl Session<'_> {
             Some((seq, _)) if peer_seq > seq => seq + 1,
             Some((seq, hash)) if peer_seq == seq => {
                 if peer_hash != hash {
-                    return Err(SyncError::Store(pinkvault_core::Error::Fork));
+                    return Err(SyncError::Store(kist_core::Error::Fork));
                 }
                 self.received = 0;
                 self.require_member()?;

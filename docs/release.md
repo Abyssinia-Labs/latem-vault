@@ -5,30 +5,30 @@ The pipeline is [`.github/workflows/release.yml`](../.github/workflows/release.y
 ## What a release is
 
 ```
-pinkvault_<version>_<os>_<arch>.tar.gz      the binary at the archive root, pink as a relative link to it, the licences and the README
-pinkvault_<version>_checksums.txt           the sha256 of each archive
-pinkvault_<version>_checksums.txt.minisig   a minisign signature over the checksums
+kist_<version>_<os>_<arch>.tar.gz      the binary at the archive root, the licences and the README
+kist_<version>_checksums.txt           the sha256 of each archive
+kist_<version>_checksums.txt.minisig   a minisign signature over the checksums
 ```
 
 `<version>` has no leading `v`; the tag does. The platforms are `darwin/arm64`, `darwin/amd64`, `linux/amd64` and `linux/arm64`. The Linux binaries are static (musl), so they run on any distribution.
 
-The Homebrew tap's `bin/bump-pinkvault` ([Abyssinia-Labs/homebrew-tap](https://github.com/Abyssinia-Labs/homebrew-tap)) looks for exactly these names, so changing one means changing it there in the same release. 0.7.0 is the first release under these names: until the tap's script, formula and key copy are renamed to match (OV-17), it still looks for 0.6.0's `latem-vault_` names, so tag 0.7.0 only after that change.
+The Homebrew tap's `bin/bump-kist` ([Abyssinia-Labs/homebrew-tap](https://github.com/Abyssinia-Labs/homebrew-tap)) looks for exactly these names, so changing one means changing it there in the same release. 0.9.0 is the first release under these names: until the tap's script, formula and key copy are renamed to match (OV-19), it still looks for 0.8.0's `pinkvault_` names and a `pinkvault <tag>` trusted comment, so tag 0.9.0 only after that change. The archives carry `kist` alone; the tap links 0.8's names, `pinkvault` and `pink`, to it for one release.
 
-One signature covers all four archives: it is over the checksums file, whose lines name each archive with its version. Its trusted comment is `pinkvault <tag>`, and the tap refuses a manifest whose comment names another release.
+One signature covers all four archives: it is over the checksums file, whose lines name each archive with its version. Its trusted comment is `kist <tag>`, and the tap refuses a manifest whose comment names another release.
 
 ## The signing key
 
-Releases are signed by key **`3AE5705FBEDAB5B2`**, generated on 2026-11-17 for PinkVault alone (latem's releases have their own key). Its public half is [`pinkvault.pub`](../pinkvault.pub) here, and a copy of it is `pinkvault.pub` in the tap. The secret half and its password are the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` secrets on this repository's `release` environment, which only a `v*` tag can use. The maintainer keeps a copy of both outside any repository.
+Releases are signed by key **`3AE5705FBEDAB5B2`**, generated on 2026-11-17 for Kist alone (latem's releases have their own key). Its public half is [`kist.pub`](../kist.pub) here, and a copy of it is `kist.pub` in the tap. The secret half and its password are the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` secrets on this repository's `release` environment, which only a `v*` tag can use. The maintainer keeps a copy of both outside any repository.
 
 To rotate it, on a machine you trust:
 
 ```sh
-minisign -G -p pinkvault.pub -s pinkvault.key       # asks for a password
-gh secret set MINISIGN_SECRET_KEY --env release -R Abyssinia-Labs/latem-vault < pinkvault.key
+minisign -G -p kist.pub -s kist.key       # asks for a password
+gh secret set MINISIGN_SECRET_KEY --env release -R Abyssinia-Labs/latem-vault < kist.key
 gh secret set MINISIGN_PASSWORD --env release -R Abyssinia-Labs/latem-vault   # the password
 ```
 
-Commit the new `pinkvault.pub` here, and the same file in the tap, before the first release it signs: the `sign` job verifies against the committed key, and the tap verifies against its copy. **Never commit `pinkvault.key`.** `.gitignore` covers `*.key`.
+Commit the new `kist.pub` here, and the same file in the tap, before the first release it signs: the `sign` job verifies against the committed key, and the tap verifies against its copy. **Never commit `kist.key`.** `.gitignore` covers `*.key`.
 
 ## Cutting one
 
@@ -50,13 +50,13 @@ Then the workflow, each job gating the next:
 | `checks` | All of [`ci.yml`](../.github/workflows/ci.yml), on Linux and macOS, against the tagged tree |
 | `build` | Each archive on a runner of its own platform, which then runs it: `--version` must print the release's version and commit, and a Linux binary must be static |
 | `checksums` | The manifest, checked with `sha256sum -c` |
-| `sign` | minisign over the manifest, then verifies the signature against the committed `pinkvault.pub` |
+| `sign` | minisign over the manifest, then verifies the signature against the committed `kist.pub` |
 | `publish` | `gh release create`, with the notes file and a block saying how to check a download |
 
-The tap's `bump-pinkvault` workflow checks for a new release hourly. It verifies the manifest against its `pinkvault.pub` before it writes a sha256 into `Formula/pinkvault.rb`, installs and tests the formula on macOS and Linux, and pushes it. To pick a release up at once:
+The tap's `bump-kist` workflow checks for a new release hourly. It verifies the manifest against its `kist.pub` before it writes a sha256 into `Formula/kist.rb`, installs and tests the formula on macOS and Linux, and pushes it. To pick a release up at once:
 
 ```sh
-gh workflow run bump-pinkvault.yml -R Abyssinia-Labs/homebrew-tap
+gh workflow run bump-kist.yml -R Abyssinia-Labs/homebrew-tap
 ```
 
 ## Rehearsing

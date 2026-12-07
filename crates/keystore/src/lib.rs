@@ -15,10 +15,8 @@ mod secure_enclave;
 
 use std::path::{Path, PathBuf};
 
-use pinkvault_core::{DeviceKeys, SoftwareKeys};
-use pinkvault_crypto::{
-    Signature, SignatureContext, SymmetricKey, VerifyingKey, WrapKey, WrappedKey,
-};
+use kist_core::{DeviceKeys, SoftwareKeys};
+use kist_crypto::{Signature, SignatureContext, SymmetricKey, VerifyingKey, WrapKey, WrappedKey};
 
 pub use admin::AdminKey;
 #[cfg(target_os = "macos")]
@@ -145,7 +143,7 @@ impl DeviceKeys for Keys {
         self.inner().wrap_key()
     }
 
-    fn unwrap(&self, context: &[u8], wrapped: &WrappedKey) -> pinkvault_core::Result<SymmetricKey> {
+    fn unwrap(&self, context: &[u8], wrapped: &WrappedKey) -> kist_core::Result<SymmetricKey> {
         self.inner().unwrap(context, wrapped)
     }
 
@@ -153,7 +151,7 @@ impl DeviceKeys for Keys {
         self.inner().verifying_key()
     }
 
-    fn sign(&self, context: SignatureContext, message: &[u8]) -> pinkvault_core::Result<Signature> {
+    fn sign(&self, context: SignatureContext, message: &[u8]) -> kist_core::Result<Signature> {
         self.inner().sign(context, message)
     }
 
@@ -165,7 +163,7 @@ impl DeviceKeys for Keys {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Crypto(#[from] pinkvault_crypto::Error),
+    Crypto(#[from] kist_crypto::Error),
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
     #[error("a key file already exists at {}", .0.display())]
@@ -193,7 +191,7 @@ pub enum Error {
     SecureEnclave(String),
 }
 
-impl From<Error> for pinkvault_core::Error {
+impl From<Error> for kist_core::Error {
     fn from(error: Error) -> Self {
         Self::Keystore(error.to_string())
     }
@@ -207,8 +205,8 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    use pinkvault_core::{Kind, Vault};
-    use pinkvault_crypto::RecoveryKey;
+    use kist_core::{Kind, Vault};
+    use kist_crypto::RecoveryKey;
 
     use super::*;
 
@@ -285,7 +283,7 @@ mod tests {
 
         // A damaged blob doesn't restore.
         let mut damaged = raw.clone();
-        let blob_start = pinkvault_crypto::frozen::KEYS_MAGIC.len() + 1 + 2;
+        let blob_start = kist_crypto::frozen::KEYS_MAGIC.len() + 1 + 2;
         damaged[blob_start + 40] ^= 1;
         fs::write(&path, &damaged).unwrap();
         assert!(Keys::load(&path).is_err());
@@ -481,7 +479,7 @@ mod tests {
         let path = dir.path().join("keys");
         create(&path, Backend::Passphrase);
         let good = fs::read(&path).unwrap();
-        let cost = pinkvault_crypto::frozen::KEYS_MAGIC.len() + 1;
+        let cost = kist_crypto::frozen::KEYS_MAGIC.len() + 1;
         let salt = cost + 12;
 
         // The cost, the salt and the sealed keys are all covered by the tag.
@@ -536,7 +534,7 @@ mod tests {
 
     #[test]
     fn admin_key_file() {
-        use pinkvault_core::membership::AdminKey as _;
+        use kist_core::membership::AdminKey as _;
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("admin");
@@ -574,17 +572,17 @@ mod tests {
     }
 
     /// Asks for Touch ID or the password, once: when the key authenticates, and not for the three
-    /// signatures after it. So it runs only when asked: `cargo test -p pinkvault-keystore --
+    /// signatures after it. So it runs only when asked: `cargo test -p kist-keystore --
     /// --ignored`.
     #[test]
     #[ignore = "asks for Touch ID"]
     fn admin_key_signs_after_touch_id() {
-        use pinkvault_core::membership::AdminKey as _;
+        use kist_core::membership::AdminKey as _;
 
         let dir = tempfile::tempdir().unwrap();
         let key = AdminKey::create(&dir.path().join("admin"))
             .unwrap()
-            .with_reason("run the pinkvault admin key test (one prompt, then three signatures)");
+            .with_reason("run the kist admin key test (one prompt, then three signatures)");
         key.authenticate().unwrap();
         for message in [&b"first"[..], b"second", b"third"] {
             let signature = key.sign(SignatureContext::LogEntry, message).unwrap();
@@ -600,7 +598,7 @@ mod tests {
         let path = dir.path().join("keys");
         Keys::create(&path, Backend::Software).unwrap();
         let good = fs::read(&path).unwrap();
-        let magic = pinkvault_crypto::frozen::KEYS_MAGIC.len();
+        let magic = kist_crypto::frozen::KEYS_MAGIC.len();
 
         let mut cases: Vec<Vec<u8>> = vec![
             good[..good.len() - 1].to_vec(),

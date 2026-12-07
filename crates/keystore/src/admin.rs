@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use pinkvault_core::membership;
-use pinkvault_crypto::{Signature, SignatureContext, VerifyingKey};
+use kist_core::membership;
+use kist_crypto::{Signature, SignatureContext, VerifyingKey};
 
 use crate::{Backend, Error, Result, file};
 
@@ -106,10 +106,10 @@ impl membership::AdminKey for AdminKey {
         self.verifying_key.clone()
     }
 
-    fn sign(&self, context: SignatureContext, message: &[u8]) -> pinkvault_core::Result<Signature> {
+    fn sign(&self, context: SignatureContext, message: &[u8]) -> kist_core::Result<Signature> {
         #[cfg(target_os = "macos")]
         {
-            let input = pinkvault_crypto::sign::signing_input(context, message);
+            let input = kist_crypto::sign::signing_input(context, message);
             Ok(self.signer()?.sign(&input)?)
         }
         #[cfg(not(target_os = "macos"))]

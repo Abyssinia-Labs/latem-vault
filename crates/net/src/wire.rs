@@ -1,10 +1,10 @@
 //! Message bodies that joining, sync and the coordinator share (sync.md): hellos, log requests
 //! and entries, and items.
 
-use pinkvault_core::VaultId;
-use pinkvault_core::membership::LogEntry;
-use pinkvault_core::sets::SetId;
-use pinkvault_crypto::hash::Hash;
+use kist_core::VaultId;
+use kist_core::membership::LogEntry;
+use kist_core::sets::SetId;
+use kist_crypto::hash::Hash;
 
 use crate::frame::{FrameError, MAX_MESSAGE};
 

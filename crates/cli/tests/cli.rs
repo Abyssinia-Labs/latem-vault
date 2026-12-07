@@ -1,4 +1,4 @@
-//! Runs the `pinkvault` binary against a temporary `PINKVAULT_HOME`. Keys are software keys,
+//! Runs the `kist` binary against a temporary `KIST_HOME`. Keys are software keys,
 //! so these tests run anywhere; the keystore crate tests the Secure Enclave and passphrases.
 
 use std::io::Write;
@@ -6,9 +6,9 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
 
-use pinkvault_core::Vault;
-use pinkvault_crypto::RecoveryKey;
-use pinkvault_keystore::Keys;
+use kist_core::Vault;
+use kist_crypto::RecoveryKey;
+use kist_keystore::Keys;
 
 struct Device {
     home: tempfile::TempDir,
@@ -42,17 +42,14 @@ impl Device {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pinkvault"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kist"));
         command
             .args(args)
-            .env("PINKVAULT_HOME", self.home.path())
+            .env("KIST_HOME", self.home.path())
             // An mDNS service name for this test process alone: its devices find only each
             // other, and no real device or app on the network sees them or their joiners
             // (service.md, finding devices).
-            .env(
-                "PINKVAULT_MDNS_SERVICE",
-                format!("ovt-{:x}", std::process::id()),
-            )
+            .env("KIST_MDNS_SERVICE", format!("ovt-{:x}", std::process::id()))
             .stdin(Stdio::null());
         // No controlling terminal, as in CI, so a command that asks for a passphrase fails
         // instead of waiting for someone to type it.
@@ -137,9 +134,9 @@ fn phrase(stdout: &str) -> String {
 fn init_creates_a_private_vault_and_shows_the_phrase() {
     let device = Device::empty();
     let home = device.home.path().join("nested");
-    let output = Command::new(env!("CARGO_BIN_EXE_pinkvault"))
+    let output = Command::new(env!("CARGO_BIN_EXE_kist"))
         .args(["init", "--keys", "software", "--name", "Build Mac"])
-        .env("PINKVAULT_HOME", &home)
+        .env("KIST_HOME", &home)
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -163,9 +160,9 @@ fn init_creates_a_private_vault_and_shows_the_phrase() {
         assert_eq!(mode(&home.join("vault.db")), 0o600);
     }
 
-    let again = Command::new(env!("CARGO_BIN_EXE_pinkvault"))
+    let again = Command::new(env!("CARGO_BIN_EXE_kist"))
         .args(["init", "--keys", "software"])
-        .env("PINKVAULT_HOME", &home)
+        .env("KIST_HOME", &home)
         .output()
         .unwrap();
     assert!(!again.status.success());
@@ -245,7 +242,7 @@ fn the_version_names_the_build() {
     let version = Device::empty().ok(&["--version"]);
     let build = version
         .trim()
-        .strip_prefix(concat!("pinkvault ", env!("CARGO_PKG_VERSION"), " ("))
+        .strip_prefix(concat!("kist ", env!("CARGO_PKG_VERSION"), " ("))
         .and_then(|rest| rest.strip_suffix(')'))
         .unwrap_or_else(|| panic!("{version}"));
     assert!(
@@ -257,15 +254,15 @@ fn the_version_names_the_build() {
 #[test]
 fn commands_need_a_vault() {
     let device = Device::empty();
-    assert!(device.fails(&["get", "latem/x"]).contains("pinkvault init"));
+    assert!(device.fails(&["get", "latem/x"]).contains("kist init"));
     let error = device.fails(&["collections"]);
     assert!(
-        error.contains("pinkvault init") && error.contains("`pinkvault join` to join one"),
+        error.contains("kist init") && error.contains("`kist join` to join one"),
         "{error}"
     );
 }
 
-/// Runs `pinkvault collections` where it has nothing to list: stdout stays empty for scripts,
+/// Runs `kist collections` where it has nothing to list: stdout stays empty for scripts,
 /// and stderr, returned, says why.
 fn no_collections(device: &Device) -> String {
     let output = device.run(&["collections"]);
@@ -281,7 +278,7 @@ fn collections_says_how_to_make_the_first() {
     device.ok(&["init", "--keys", "software", "--name", "test"]);
     assert_eq!(
         no_collections(&device),
-        "No collections yet. `pinkvault collections create NAME` makes one.\n"
+        "No collections yet. `kist collections create NAME` makes one.\n"
     );
 }
 
@@ -294,7 +291,7 @@ fn collections_says_when_this_device_may_read_none() {
     assert_eq!(
         no_collections(&joiner),
         "This device can't read any collection yet. On a device that administers the vault, \
-         run `pinkvault scope Desktop COLLECTION read`.\n"
+         run `kist scope Desktop COLLECTION read`.\n"
     );
 }
 
@@ -412,7 +409,7 @@ fn run_puts_a_folder_in_the_environment() {
         "--env",
         "prod",
         "--",
-        "pinkvault-no-such-command",
+        "kist-no-such-command",
     ]);
     assert_eq!(missing.status.code(), Some(127));
 }
@@ -627,7 +624,7 @@ fn import_env_writes_everything_or_nothing() {
     );
 }
 
-/// `pinkvault service` running in the background for a device. Stopped with SIGTERM when
+/// `kist service` running in the background for a device. Stopped with SIGTERM when
 /// dropped, as Ctrl-C would.
 #[cfg(unix)]
 struct Service {
@@ -1171,7 +1168,7 @@ fn commands_go_through_the_service() {
 
     let devices = device.ok(&["devices"]);
     assert!(devices.contains("this device"), "{devices}");
-    assert!(!devices.contains("pinkvault service"), "{devices}");
+    assert!(!devices.contains("kist service"), "{devices}");
 
     assert!(service.stop(), "the service didn't exit cleanly");
     assert!(!device.home.path().join("service.sock").exists());
@@ -1225,7 +1222,7 @@ fn devices_lists_this_device() {
         first.contains("file") && first.ends_with("this device"),
         "{devices}"
     );
-    assert!(devices.contains("Run `pinkvault service`"), "{devices}");
+    assert!(devices.contains("Run `kist service`"), "{devices}");
 }
 
 /// Reaching devices away from home is behind the `coordinator` feature, which is off by default.
@@ -1245,7 +1242,7 @@ fn coordinator_is_set_per_device() {
     let device = Device::new();
     let none = device.ok(&["coordinator"]);
     assert!(none.starts_with("None:"), "{none}");
-    assert!(none.contains("pinkvault grandfather --vault "), "{none}");
+    assert!(none.contains("kist grandfather --vault "), "{none}");
 
     let id = "ab".repeat(32);
     let error = device.fails(&["coordinator", "set", &format!("{id}@vault.example.com")]);
@@ -1273,7 +1270,7 @@ fn coordinator_is_set_per_device() {
 static JOINING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A child process that is killed if the test fails before it exits, so a waiting
-/// `pinkvault join` doesn't go on announcing itself.
+/// `kist join` doesn't go on announcing itself.
 #[cfg(unix)]
 struct Child(std::process::Child);
 
@@ -1351,7 +1348,7 @@ fn a_device_joins_with_a_code() {
     // The next step, since nothing syncs until the service runs.
     let next = rest.last().unwrap();
     assert!(
-        next.starts_with("Devices sync through the service: run `pinkvault service install`"),
+        next.starts_with("Devices sync through the service: run `kist service install`"),
         "{rest:?}"
     );
     assert_eq!(
@@ -1497,7 +1494,7 @@ fn scopes_change_with_an_admin_signature() {
 fn services_sync_a_joined_device() {
     use std::time::{Duration, Instant};
 
-    use pinkvault_service::api::{PeerState, Request, Response};
+    use kist_service::api::{PeerState, Request, Response};
 
     let admin = Device::new();
     admin.set("latem/prod/SENTRY_DSN", "--secret", b"https://sentry");
@@ -1508,7 +1505,7 @@ fn services_sync_a_joined_device() {
     assert!(
         why.starts_with(
             "This device may read 1 collection, but nothing has synced yet. Devices sync \
-             through the service: run `pinkvault service install`"
+             through the service: run `kist service install`"
         ),
         "{why}"
     );
@@ -1544,8 +1541,7 @@ fn services_sync_a_joined_device() {
     let socket = admin.home.path().join("service.sock");
     let started = Instant::now();
     loop {
-        let Ok(Some(Response::Peers(peers))) =
-            pinkvault_service::client::call(&socket, &Request::Peers)
+        let Ok(Some(Response::Peers(peers))) = kist_service::client::call(&socket, &Request::Peers)
         else {
             panic!("no peers: {}", admin_service.log());
         };
@@ -1729,9 +1725,9 @@ fn files_reach_the_other_devices() {
 fn apps_read_and_watch_through_the_service() {
     use std::time::{Duration, Instant};
 
-    use pinkvault_core::Kind;
-    use pinkvault_core::membership::Scope;
-    use pinkvault_service::api::{self, Event, Request, Response, Signer};
+    use kist_core::Kind;
+    use kist_core::membership::Scope;
+    use kist_service::api::{self, Event, Request, Response, Signer};
 
     let device = Device::new();
     device.set("latem/prod/SENTRY_DSN", "--secret", b"https://sentry");
@@ -1739,7 +1735,7 @@ fn apps_read_and_watch_through_the_service() {
     let service = Service::start(&device);
     let socket = device.home.path().join("service.sock");
     let call = |request: Request| {
-        pinkvault_service::client::call(&socket, &request)
+        kist_service::client::call(&socket, &request)
             .unwrap()
             .unwrap()
     };
@@ -1749,7 +1745,7 @@ fn apps_read_and_watch_through_the_service() {
     };
     assert!(!info.admin, "software keys have no admin key");
     let recovery = RecoveryKey::from_phrase(&device.phrase).unwrap();
-    let fingerprint = pinkvault_crypto::hash::hash(recovery.unwrap_key().wrap_key().as_bytes());
+    let fingerprint = kist_crypto::hash::hash(recovery.unwrap_key().wrap_key().as_bytes());
     assert_eq!(info.recovery, fingerprint[..4]);
 
     let Response::CollectionSummaries(summaries) = call(Request::CollectionSummaries) else {
@@ -1846,15 +1842,15 @@ fn devices_join_through_the_service() {
     use std::io::{BufRead, BufReader};
     use std::time::{Duration, Instant};
 
-    use pinkvault_core::membership::Scope;
-    use pinkvault_service::api::{ErrorCode, Request, Response};
+    use kist_core::membership::Scope;
+    use kist_service::api::{ErrorCode, Request, Response};
 
     let _turn = JOINING.lock().unwrap_or_else(|e| e.into_inner());
     let admin = Device::new();
     let service = Service::start(&admin);
     let socket = admin.home.path().join("service.sock");
     let call = |request: Request| {
-        pinkvault_service::client::call(&socket, &request)
+        kist_service::client::call(&socket, &request)
             .unwrap()
             .unwrap()
     };
@@ -1953,7 +1949,7 @@ fn devices_join_through_the_service() {
     assert!(service.stop(), "the service didn't exit cleanly");
 }
 
-/// `pinkvault approve` takes the service's way when one runs.
+/// `kist approve` takes the service's way when one runs.
 #[cfg(unix)]
 #[test]
 fn approve_goes_through_the_service() {
@@ -1998,8 +1994,9 @@ fn approve_goes_through_the_service() {
     assert!(devices.contains("Joiner"), "{devices}");
 }
 
-/// Run as `pink`, the link Homebrew and the release archives put in, hints and help name the
-/// command as typed. `--version` still says `pinkvault`, which latem and the tap look for.
+/// Run as kist, hints and help name `kist`; run by the names before 0.9, `pinkvault` and `pink`,
+/// which the tap links for one release, it says so first, then names `kist` too. `--version`
+/// says `kist`, which latem and the tap look for.
 #[cfg(unix)]
 #[test]
 fn hints_name_the_command_as_typed() {
@@ -2008,11 +2005,11 @@ fn hints_name_the_command_as_typed() {
     let run = |name: &str, args: &[&str]| {
         let link = links.path().join(name);
         if !link.exists() {
-            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pinkvault"), &link).unwrap();
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kist"), &link).unwrap();
         }
         let output = Command::new(&link)
             .args(args)
-            .env("PINKVAULT_HOME", home.path().join("none"))
+            .env("KIST_HOME", home.path().join("none"))
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -2023,37 +2020,37 @@ fn hints_name_the_command_as_typed() {
         )
     };
 
-    // The short name: SHORT in src/name.rs.
     {
-        let name = "pink";
-        let (ok, _, text) = run(name, &["list", "latem"]);
+        let (ok, _, text) = run("kist", &["list", "latem"]);
         assert!(!ok);
         assert!(
-            text.starts_with(&format!("{name}: no vault in "))
-                && text.contains(&format!("run `{name} init` to make one, or `{name} join`")),
+            text.starts_with("kist: no vault in ")
+                && text.contains("run `kist init` to make one, or `kist join`"),
             "{text}"
         );
-        let (ok, text, _) = run(name, &["join", "--help"]);
+        let (ok, text, _) = run("kist", &["join", "--help"]);
         assert!(ok, "{text}");
-        assert!(
-            text.contains(&format!("type into `{name} approve` there")),
-            "{text}"
-        );
-        assert!(text.contains(&format!("Usage: {name} join")), "{text}");
-        let (ok, text, _) = run(name, &["--version"]);
-        assert!(ok && text.starts_with("pinkvault "), "{text}");
+        assert!(text.contains("type into `kist approve` there"), "{text}");
+        assert!(text.contains("Usage: kist join"), "{text}");
     }
 
-    // Any other name, such as a copy renamed by hand, is `pinkvault` in hints and help, with
-    // nothing more said.
-    let (ok, _, text) = run("my-vault", &["list", "latem"]);
-    assert!(!ok);
-    assert!(
-        text.starts_with("pinkvault: no vault in ")
-            && text.contains("run `pinkvault init` to make one"),
-        "{text}"
-    );
-    let (ok, help, text) = run("my-vault", &["--help"]);
-    assert!(ok && text.is_empty(), "{text}");
-    assert!(help.contains("Usage: pinkvault <COMMAND>"), "{help}");
+    // The old names, which the tap links for one release, say so first, then name kist.
+    for old in ["pinkvault", "pink"] {
+        let notice = format!("`{old}` is now `kist`. The old name works until the next release.\n");
+        let (ok, _, text) = run(old, &["list", "latem"]);
+        assert!(!ok);
+        let rest = text
+            .strip_prefix(&notice)
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            rest.starts_with("kist: no vault in ") && rest.contains("run `kist init` to make one"),
+            "{text}"
+        );
+        let (ok, help, text) = run(old, &["--help"]);
+        assert!(ok && text == notice, "{text}");
+        assert!(help.contains("Usage: kist <COMMAND>"), "{help}");
+        // latem reads the version from stdout, which the notice stays out of.
+        let (ok, version, _) = run(old, &["--version"]);
+        assert!(ok && version.starts_with("kist "), "{version}");
+    }
 }

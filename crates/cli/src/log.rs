@@ -1,4 +1,4 @@
-//! The log of the commands that run for long, `pinkvault service` and `pinkvault grandfather`.
+//! The log of the commands that run for long, `kist service` and `kist grandfather`.
 
 use std::fmt;
 use std::io;
@@ -12,7 +12,7 @@ use tracing_subscriber::layer::{Context, Filter};
 const RELAY_HTTP: &str = "iroh_relay::server::http_server";
 const CONNECTION_FAILED: &str = "failed to handle connection";
 
-/// Sends the log to stderr, filtered by `PINKVAULT_LOG` or else by `default` and without the
+/// Sends the log to stderr, filtered by `KIST_LOG` or else by `default` and without the
 /// relay's connection errors.
 pub(crate) fn to_stderr(default: &str) {
     use tracing_subscriber::filter::FilterExt as _;
@@ -20,7 +20,8 @@ pub(crate) fn to_stderr(default: &str) {
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::{EnvFilter, Layer, fmt};
 
-    let (filter, quiet) = match EnvFilter::try_from_env("PINKVAULT_LOG") {
+    let variable = log_variable(|name| std::env::var_os(name).is_some());
+    let (filter, quiet) = match EnvFilter::try_from_env(variable) {
         Ok(filter) => (filter, false),
         Err(_) => (EnvFilter::new(default), true),
     };
@@ -31,15 +32,24 @@ pub(crate) fn to_stderr(default: &str) {
                 .with_target(false)
                 .with_filter(filter.and(QuietConnectionErrors { quiet })),
         )
-        // Starts mDNS again when it stops, whatever PINKVAULT_LOG leaves out (service.md).
-        .with(pinkvault_net::discovery_watch())
+        // Starts mDNS again when it stops, whatever KIST_LOG leaves out (service.md).
+        .with(kist_net::discovery_watch())
         .init();
+}
+
+/// The log's variable: `KIST_LOG`, or else its old name if that `is_set`, 0.7 and 0.8's, still
+/// read for one release.
+fn log_variable(is_set: impl Fn(&str) -> bool) -> &'static str {
+    ["KIST_LOG", "PINKVAULT_LOG"]
+        .into_iter()
+        .find(|name| is_set(name))
+        .unwrap_or("KIST_LOG")
 }
 
 /// Leaves out iroh-relay's error for each HTTPS connection that failed, when `quiet`. On a
 /// grandfather's public port they come from scanners and from handshakes that end early, Let's
 /// Encrypt's among them: dozens an hour, and none from the relay itself (coordinator.md, relay).
-/// `PINKVAULT_LOG` shows them again.
+/// `KIST_LOG` shows them again.
 struct QuietConnectionErrors {
     quiet: bool,
 }
@@ -86,6 +96,18 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_old_log_variables_are_still_read() {
+        let set = |names: &'static [&'static str]| move |name: &str| names.contains(&name);
+        assert_eq!(log_variable(set(&[])), "KIST_LOG");
+        assert_eq!(log_variable(set(&["PINKVAULT_LOG"])), "PINKVAULT_LOG");
+        assert_eq!(log_variable(set(&["OPENVAULT_LOG"])), "KIST_LOG");
+        assert_eq!(
+            log_variable(set(&["PINKVAULT_LOG", "KIST_LOG"])),
+            "KIST_LOG"
+        );
+    }
+
     struct Count(Arc<AtomicUsize>);
 
     impl<S: Subscriber> Layer<S> for Count {
@@ -105,13 +127,13 @@ mod tests {
         let filter = EnvFilter::new("info,iroh_relay=warn").and(QuietConnectionErrors { quiet });
         let subscriber = tracing_subscriber::registry()
             .with(Count(count.clone()).with_filter(filter))
-            .with(pinkvault_net::discovery_watch());
+            .with(kist_net::discovery_watch());
         tracing::subscriber::with_default(subscriber, || {
             for _ in 0..2 {
                 tracing::error!(target: RELAY_HTTP, error = "tls handshake eof", "{CONNECTION_FAILED}");
-                tracing::info!(target: "pinkvault", "the log is at entry 24");
+                tracing::info!(target: "kist", "the log is at entry 24");
                 tracing::error!(target: RELAY_HTTP, "failed to accept connection: too many open files");
-                tracing::error!(target: "pinkvault", "{CONNECTION_FAILED}");
+                tracing::error!(target: "kist", "{CONNECTION_FAILED}");
             }
         });
         count.load(Ordering::Relaxed)

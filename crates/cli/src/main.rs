@@ -1,10 +1,11 @@
-//! The `pinkvault` command (design §14).
+//! The `kist` command (design §14).
 //!
-//! Everything for this device lives in one directory, `~/.pinkvault` unless `PINKVAULT_HOME`
+//! Everything for this device lives in one directory, `~/.kist` unless `KIST_HOME`
 //! names another: the key file (`keys`), the vault database (`vault.db`) and, while
-//! `pinkvault service` runs, its socket (`service.sock`). Commands go through the service when
-//! it runs, and open the vault themselves otherwise. Before 0.7 the directory had other names,
-//! which 0.8 no longer moves (old_home.rs).
+//! `kist service` runs, its socket (`service.sock`). Commands go through the service when
+//! it runs, and open the vault themselves otherwise. In 0.7 and 0.8 the directory was
+//! `~/.pinkvault`, and the first run moves it (migrate.rs). One from before 0.7 is named, not
+//! moved (old_home.rs).
 
 mod files;
 #[cfg(feature = "coordinator")]
@@ -14,6 +15,7 @@ mod keys;
 mod log;
 #[cfg(unix)]
 mod login;
+mod migrate;
 mod name;
 mod old_home;
 
@@ -26,29 +28,24 @@ use std::process::{self, ExitCode};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use pinkvault_core::file::Manifest;
-use pinkvault_core::membership::Scope;
-use pinkvault_core::names::is_env_name;
-use pinkvault_core::record::MAX_VALUE_LEN;
-use pinkvault_core::{Kind, Placement, Vault, env_file, names};
-use pinkvault_keystore::{Backend, Keys};
-use pinkvault_service::api::{DeviceSummary, ErrorCode, Item, Listed, Request, Response, Value};
-use pinkvault_service::files::size_label;
-use pinkvault_service::handler::{self, unexpected};
-use pinkvault_service::{ADMIN_KEY, KEYS, SOCKET, VAULT, default_device_name, setup};
+use kist_core::file::Manifest;
+use kist_core::membership::Scope;
+use kist_core::names::is_env_name;
+use kist_core::record::MAX_VALUE_LEN;
+use kist_core::{Kind, Placement, Vault, env_file, names};
+use kist_keystore::{Backend, Keys};
+use kist_service::api::{DeviceSummary, ErrorCode, Item, Listed, Request, Response, Value};
+use kist_service::files::size_label;
+use kist_service::handler::{self, unexpected};
+use kist_service::{ADMIN_KEY, KEYS, SOCKET, VAULT, default_device_name, setup};
 use zeroize::Zeroizing;
 
 /// This build: its version, and the commit it was built from (README, versions).
-const VERSION: &str = concat!(
-    env!("CARGO_PKG_VERSION"),
-    " (",
-    env!("PINKVAULT_COMMIT"),
-    ")"
-);
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("KIST_COMMIT"), ")");
 
 #[derive(Parser)]
 #[command(
-    name = "pinkvault",
+    name = "kist",
     version = VERSION,
     about = "Secrets and variables, encrypted on your own devices."
 )]
@@ -123,7 +120,7 @@ enum Command {
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<OsString>,
     },
-    /// Join a vault on another device: shows a code to type into `pinkvault approve` there.
+    /// Join a vault on another device: shows a code to type into `kist approve` there.
     Join {
         /// This device's name in the vault [default: this computer's host name]
         #[arg(long)]
@@ -187,7 +184,7 @@ enum Command {
         action: Option<CoordinatorAction>,
     },
     /// Run this vault's relay and coordinator on its always-on machine, so its devices reach each
-    /// other away from home. Prints the address to give them with `pinkvault coordinator set`.
+    /// other away from home. Prints the address to give them with `kist coordinator set`.
     /// Runs until Ctrl-C.
     #[cfg(feature = "coordinator")]
     Grandfather(grandfather::Args),
@@ -281,7 +278,7 @@ enum ServiceAction {
 #[cfg(feature = "coordinator")]
 #[derive(Subcommand)]
 enum CoordinatorAction {
-    /// Use the grandfather at this address, as `pinkvault grandfather` prints it: its relay, and
+    /// Use the grandfather at this address, as `kist grandfather` prints it: its relay, and
     /// its coordinator
     Set { address: String },
     /// Stop using a grandfather: find other devices on the local network only
@@ -321,6 +318,9 @@ enum KeysArg {
 }
 
 fn main() -> ExitCode {
+    if let Some(notice) = name::old_name_notice() {
+        eprintln!("{notice}");
+    }
     let matches = name::command(Cli::command()).get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     match dispatch(cli.command) {
@@ -334,7 +334,7 @@ fn main() -> ExitCode {
 
 fn dispatch(command: Command) -> Result<ExitCode> {
     match &command {
-        // They look for the vault themselves.
+        // They look for the vault themselves: install moves it once the old names' services stop.
         #[cfg(unix)]
         Command::Service {
             action: Some(ServiceAction::Install),
@@ -487,9 +487,9 @@ fn backend(keys: Option<KeysArg>) -> Backend {
 struct Home(PathBuf);
 
 impl Home {
-    /// The vault directory, unless it's still where it was before 0.7.
+    /// The vault directory, moved from where it was before 0.7 first if it can be.
     fn locate() -> Result<Self> {
-        old_home::locate().map(Self)
+        migrate::locate().map(Self)
     }
 
     fn keys(&self) -> PathBuf {
@@ -507,7 +507,7 @@ impl Home {
     fn require_vault(&self) -> Result<()> {
         if !self.vault().exists() {
             bail!(
-                "no vault in {}; run `pinkvault init` to make one, or `pinkvault join` to join one \
+                "no vault in {}; run `kist init` to make one, or `kist join` to join one \
                  from another device",
                 self.0.display()
             );
@@ -521,7 +521,7 @@ impl Home {
         #[cfg(unix)]
         {
             let socket = self.0.join(SOCKET);
-            if pinkvault_service::client::is_running(&socket) {
+            if kist_service::client::is_running(&socket) {
                 return Ok(Access::Service(socket));
             }
         }
@@ -548,7 +548,7 @@ impl Access {
     fn call(&mut self, request: Request) -> Result<Response> {
         Ok(match self {
             #[cfg(unix)]
-            Self::Service(socket) => pinkvault_service::client::call(socket, &request)
+            Self::Service(socket) => kist_service::client::call(socket, &request)
                 .context("can't reach the service")?
                 .context("the service stopped")?,
             Self::Local { vault, admin_key } => handler::handle(
@@ -644,7 +644,7 @@ impl Access {
 fn load_keys(path: &Path) -> Result<Keys> {
     const ATTEMPTS: usize = 3;
     match Keys::load(path) {
-        Err(pinkvault_keystore::Error::NeedsPassphrase) => {}
+        Err(kist_keystore::Error::NeedsPassphrase) => {}
         keys => return Ok(keys?),
     }
     if !has_terminal() {
@@ -656,7 +656,7 @@ fn load_keys(path: &Path) -> Result<Keys> {
     for attempt in 1..=ATTEMPTS {
         let passphrase = prompt_passphrase("Passphrase for this device's keys (hidden): ")?;
         match Keys::load_with_passphrase(path, &passphrase) {
-            Err(pinkvault_keystore::Error::WrongPassphrase) if attempt < ATTEMPTS => {
+            Err(kist_keystore::Error::WrongPassphrase) if attempt < ATTEMPTS => {
                 eprintln!("Wrong passphrase.");
             }
             keys => return Ok(keys?),
@@ -673,7 +673,7 @@ fn read_new_passphrase() -> Result<Zeroizing<String>> {
         );
     }
     let passphrase = prompt_passphrase("New passphrase for this device's keys (hidden): ")?;
-    pinkvault_keystore::check_passphrase(&passphrase)?;
+    kist_keystore::check_passphrase(&passphrase)?;
     let again = prompt_passphrase("The same passphrase again (hidden): ")?;
     if *again != *passphrase {
         bail!("the passphrases don't match");
@@ -855,7 +855,7 @@ fn devices(home: &Home) -> Result<()> {
     }
     if !access.is_service() {
         println!();
-        name::say!("Run `pinkvault service` to see which of them are on this network.");
+        name::say!("Run `kist service` to see which of them are on this network.");
     }
     Ok(())
 }
@@ -1013,7 +1013,7 @@ fn collections(home: &Home) -> Result<()> {
     Ok(())
 }
 
-/// Why `pinkvault collections` has nothing to list.
+/// Why `kist collections` has nothing to list.
 fn why_no_collections(access: &mut Access) -> Result<String> {
     let scopes = match access.call(Request::Scopes)? {
         Response::Scopes(scopes) => scopes,
@@ -1021,14 +1021,14 @@ fn why_no_collections(access: &mut Access) -> Result<String> {
         Response::Error { message, .. } if message.contains("unknown request") => {
             return Ok(
                 "No collections here yet. The running service is an older build. \
-                 `pinkvault service install` restarts it on this one."
+                 `kist service install` restarts it on this one."
                     .to_owned(),
             );
         }
         other => return Err(unexpected(&other)),
     };
     if scopes.is_empty() {
-        return Ok("No collections yet. `pinkvault collections create NAME` makes one.".to_owned());
+        return Ok("No collections yet. `kist collections create NAME` makes one.".to_owned());
     }
     let readable = scopes
         .iter()
@@ -1043,7 +1043,7 @@ fn why_no_collections(access: &mut Access) -> Result<String> {
             .map_or("DEVICE", |(_, name)| name.as_str());
         return Ok(format!(
             "This device can't read any collection yet. On a device that administers the vault, \
-             run `pinkvault scope {name} COLLECTION read`."
+             run `kist scope {name} COLLECTION read`."
         ));
     }
     let may_read = format!(
@@ -1057,7 +1057,7 @@ fn why_no_collections(access: &mut Access) -> Result<String> {
         );
         if cfg!(target_os = "macos") {
             why.push_str(
-                " If macOS asked whether pinkvault may find devices on your local network, \
+                " If macOS asked whether kist may find devices on your local network, \
                  allow it in System Settings > Privacy & Security > Local Network.",
             );
         }
@@ -1070,11 +1070,11 @@ fn why_no_collections(access: &mut Access) -> Result<String> {
 /// What a device that may read collections needs before anything syncs, which `join` and an
 /// empty `collections` say.
 const START_THE_SERVICE: &str = if cfg!(target_os = "macos") {
-    "Devices sync through the service: run `pinkvault service install` to start it at login. \
-     macOS then asks whether pinkvault may find devices on your local network. Allow it, or \
+    "Devices sync through the service: run `kist service install` to start it at login. \
+     macOS then asks whether kist may find devices on your local network. Allow it, or \
      this Mac can't sync."
 } else {
-    "Devices sync through the service: run `pinkvault service install` to start it at login."
+    "Devices sync through the service: run `kist service install` to start it at login."
 };
 
 /// `1 secret`, `2 secrets`.
@@ -1185,7 +1185,7 @@ fn find_device<'a>(devices: &'a [DeviceSummary], query: &str) -> Result<&'a Devi
     };
     match found.as_slice() {
         [device] => Ok(device),
-        [] => bail!("no device is called {query}; `pinkvault devices` lists them"),
+        [] => bail!("no device is called {query}; `kist devices` lists them"),
         several => {
             let ids: Vec<String> = several
                 .iter()
@@ -1211,7 +1211,7 @@ fn service(home: &Home) -> Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(pinkvault_service::run(&home.0, keys, VERSION))
+        .block_on(kist_service::run(&home.0, keys, VERSION))
 }
 
 /// Points stdout and stderr at the end of `file`, so whatever the service prints goes there,
@@ -1243,7 +1243,7 @@ fn log_to(file: &Path) -> Result<()> {
 
 #[cfg(not(unix))]
 fn service(_: &Home) -> Result<()> {
-    bail!("`pinkvault service` doesn't run on Windows yet")
+    bail!("`kist service` doesn't run on Windows yet")
 }
 
 /// Starting the service at login (service.md, starting at login).
@@ -1258,7 +1258,7 @@ fn service_action(home: &Home, action: ServiceAction) -> Result<()> {
 
 #[cfg(not(unix))]
 fn service_action(_: &Home, _: ServiceAction) -> Result<()> {
-    bail!("`pinkvault service` doesn't run on Windows yet")
+    bail!("`kist service` doesn't run on Windows yet")
 }
 
 fn set(home: &Home, entry: &str, kind: Kind) -> Result<()> {
@@ -1284,7 +1284,7 @@ fn open(home: &Home, entry: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("{collection}/{name} doesn't exist"))?;
     if entry.kind != Kind::File {
         bail!(
-            "{collection}/{name} is a {}; open opens files. `pinkvault get` shows it",
+            "{collection}/{name} is a {}; open opens files. `kist get` shows it",
             kind_label(entry.kind)
         );
     }
@@ -1306,7 +1306,7 @@ fn get(home: &Home, entry: &str, output: Option<&Path>) -> Result<()> {
         return files::get(&mut access, collection, name, &manifest, output);
     }
     if let Some(path) = output {
-        return pinkvault_service::files::write_out(path, false, now_secs(), |file| {
+        return kist_service::files::write_out(path, false, now_secs(), |file| {
             Ok(file.write_all(&entry.value)?)
         });
     }
@@ -1615,7 +1615,7 @@ fn split_entry(entry: &str) -> Result<(&str, &str)> {
 }
 
 /// Reads a value from stdin, either typed at a prompt (hidden for secrets) or piped. One
-/// trailing newline is dropped, so `echo value | pinkvault set …` stores `value`.
+/// trailing newline is dropped, so `echo value | kist set …` stores `value`.
 fn read_value(kind: Kind) -> Result<Zeroizing<Vec<u8>>> {
     let stdin = io::stdin();
     let mut value = if stdin.is_terminal() {
@@ -1649,8 +1649,8 @@ fn read_value(kind: Kind) -> Result<Zeroizing<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use pinkvault_core::DeviceId;
-    use pinkvault_service::api::DeviceSummary;
+    use kist_core::DeviceId;
+    use kist_service::api::DeviceSummary;
 
     use super::find_device;
 

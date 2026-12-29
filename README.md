@@ -121,7 +121,7 @@ scripts/ci.sh
 
 It runs rustfmt, then clippy and the tests on this Mac and in a Linux container, which needs Docker. `scripts/ci.sh macos` or `scripts/ci.sh linux` runs one side only.
 
-GitHub Actions runs the same checks ([ci.yml](.github/workflows/ci.yml)). A pull request gets the Linux side only, which is quick. The macOS side is slow, and runs on each push to `main`, so run `scripts/ci.sh macos` before merging and say so in the pull request.
+GitHub Actions runs the same checks ([ci.yml](.github/workflows/ci.yml)). A pull request gets the Linux side only, which is quick. The macOS side is slow, and runs on each push to `main`, on a Mac of ours or on GitHub's, so run `scripts/ci.sh macos` before merging and say so in the pull request.
 
 ### Versions
 

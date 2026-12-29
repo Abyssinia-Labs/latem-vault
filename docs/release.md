@@ -47,7 +47,7 @@ Then the workflow, each job gating the next:
 | Job | What it does |
 |---|---|
 | `version` | Refuses a tag that isn't `vMAJOR.MINOR.PATCH`, isn't the version in `Cargo.toml`, or isn't on `main` |
-| `checks` | All of [`ci.yml`](../.github/workflows/ci.yml), on Linux and macOS, against the tagged tree |
+| `checks` | All of [`ci.yml`](../.github/workflows/ci.yml), on Linux and macOS, against the tagged tree. The Mac is [one of ours](#the-mac-that-checks-it) when it answers |
 | `build` | Each archive on a runner of its own platform, which then runs it: `--version` must print the release's version and commit, and a Linux binary must be static |
 | `checksums` | The manifest, checked with `sha256sum -c` |
 | `sign` | minisign over the manifest, then verifies the signature against the committed `kist.pub` |
@@ -58,6 +58,21 @@ The tap's `bump-kist` workflow checks for a new release hourly. It verifies the 
 ```sh
 gh workflow run bump-kist.yml -R Abyssinia-Labs/homebrew-tap
 ```
+
+## The Mac that checks it
+
+What lands on `main`, and each tag, is checked on a Mac of ours: latem runs [`ci-mac.yml`](../.github/workflows/ci-mac.yml) there. With no answer in ten minutes GitHub's Mac runs the same checks. A Mac that says no stops the release. Ours only checks: every archive is built on GitHub's machines.
+
+A Mac is set up for it once:
+
+```sh
+latem repo add Abyssinia-Labs/latem-vault --allowed-refs 'main,refs/tags/v*'
+latem vars set --repo latem-vault LATEM true
+```
+
+Then turn on `ci-mac.yml`, and only that one, for the repository in latem. Give `--allowed-refs` as it is here: without it the machine also takes pull requests, and in a public repository those are anyone's code.
+
+It needs the Rust that `ci.yml` pins. When Homebrew has moved the Mac to a newer one, GitHub's Mac takes over, until the pin moves too, in `ci.yml` and `release.yml`.
 
 ## Rehearsing
 

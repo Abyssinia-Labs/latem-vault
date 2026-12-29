@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUST_TOOLCHAIN: "1.99.1"
+  RUST_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -80,6 +80,9 @@ jobs:
   # commit of main, including one whose push run failed.
   checks:
     needs: version
+    permissions:
+      contents: read
+      checks: read
     uses: ./.github/workflows/ci.yml
 
   # Each archive is built on a machine of its own platform and run there, so nothing is
@@ -87,6 +90,9 @@ jobs:
   # any distribution's glibc, or none.
   build:
     needs: [version, checks]
+    # By name, here and below: GitHub's Mac is skipped inside `checks` when ours has answered,
+    # and a skipped job skips every later one that doesn't say what it needs.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.checks.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -164,6 +170,7 @@ jobs:
 
   checksums:
     needs: [version, build]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -193,7 +200,7 @@ jobs:
   # workflow changed on a branch can't reach the signing key.
   sign:
     needs: [version, checksums]
-    if: github.event_name == 'push'
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.checksums.result == 'success' }}
     runs-on: ubuntu-24.04
     environment: release
     env:
@@ -242,7 +249,7 @@ jobs:
 
   publish:
     needs: [version, sign]
-    if: github.event_name == 'push'
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.sign.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

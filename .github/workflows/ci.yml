@@ -5,6 +5,9 @@
 # runs on each push to main, where the merge builds it anyway. So check a change on a Mac with
 # `scripts/ci.sh macos` before merging it, and say in the pull request that you did.
 #
+# That Mac is one of ours when it answers, through latem (ci-mac.yml), because GitHub's can take
+# long to come. With no answer in ten minutes, GitHub's runs the same checks.
+#
 # release.yml calls this file too, so a tag is checked on both platforms before it is built.
 #
 # Actions are pinned by commit, with the release they are in a comment beside them.
@@ -28,7 +31,7 @@ concurrency:
 env:
   # The Rust the Mac runs, so a lint that a newer clippy adds fails nowhere until both move
   # together. Change it with the Mac's.
-  RUST_TOOLCHAIN: "1.99.1"
+  RUST_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -46,9 +49,28 @@ jobs:
       - name: clippy and tests
         run: scripts/ci.sh linux-here
 
-  macos:
+  our-mac:
     # Never on a pull request: see the top of this file.
     if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      result: ${{ steps.wait.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: scripts/await-our-mac.sh
+
+  macos:
+    needs: our-mac
+    # Only when no Mac of ours answered. One that found something wrong has failed `our-mac`.
+    if: ${{ !cancelled() && needs.our-mac.outputs.result == 'none' }}
     # macOS 26, the oldest the Mac app runs on: the Swift bindings are built for it.
     runs-on: macos-26
     steps:

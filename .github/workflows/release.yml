@@ -14,8 +14,12 @@
 # a genuine archive can't be passed off as another release's. The signature's trusted comment is
 # "kist <tag>", and the tap checks that too.
 #
+# The Mac archives are built on a Mac of ours, which latem runs (release-mac.yml): GitHub's can
+# take hours to come. When ours doesn't answer, GitHub's build them. Signing is always here.
+#
 # `workflow_dispatch` is a rehearsal: it runs the checks, builds and smoke-tests all four
-# archives and writes the manifest, and signs and publishes nothing.
+# archives and writes the manifest, and signs and publishes nothing. Start release-mac.yml in
+# latem beside it: GitHub doesn't tell latem that somebody started this one.
 
 name: release
 
@@ -85,92 +89,85 @@ jobs:
       checks: read
     uses: ./.github/workflows/ci.yml
 
+  # The Mac archives, once ours has built them. They count only as the ones that the latem-ci
+  # App's check on this commit names, by sha256.
+  our-mac:
+    needs: [version, checks]
+    # By name, here and below: GitHub's Mac is skipped inside `checks` when ours has answered,
+    # and a skipped job skips every later one that doesn't say what it needs.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.checks.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      result: ${{ steps.take.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: take
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/mac-archives.sh take "$VERSION" dist
+      - if: steps.take.outputs.result == 'ours'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-darwin
+          path: dist/*.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
   # Each archive is built on a machine of its own platform and run there, so nothing is
   # published that its platform hasn't executed. Linux builds are static (musl), so they run on
   # any distribution's glibc, or none.
   build:
     needs: [version, checks]
-    # By name, here and below: GitHub's Mac is skipped inside `checks` when ours has answered,
-    # and a skipped job skips every later one that doesn't say what it needs.
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.checks.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, os: linux, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, os: linux, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build
+        with:
+          target: ${{ matrix.target }}
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+          bare: ${{ needs.version.outputs.bare }}
+          rust: ${{ env.RUST_TOOLCHAIN }}
+
+  # Only when no Mac of ours built them. One that failed has failed `our-mac`.
+  build-mac:
+    needs: [version, our-mac]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.our-mac.outputs.result == 'none' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { runner: macos-26, target: aarch64-apple-darwin, os: darwin, arch: arm64 }
           - { runner: macos-26-intel, target: x86_64-apple-darwin, os: darwin, arch: amd64 }
-          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, os: linux, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, os: linux, arch: arm64 }
     runs-on: ${{ matrix.runner }}
-    env:
-      TARGET: ${{ matrix.target }}
-      ARCHIVE: kist_${{ needs.version.outputs.bare }}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: rust
-        run: |
-          set -euo pipefail
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "$TARGET"
-          rustup default "$RUST_TOOLCHAIN"
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq musl-tools
-            # The C in the build (SQLite, ring) compiled against musl too.
-            cc_var="CC_$(printf '%s' "$TARGET" | tr - _)"
-            echo "$cc_var=musl-gcc" >> "$GITHUB_ENV"
-          fi
-      - name: build
-        run: cargo build --release --locked -p kist-cli --target "$TARGET"
-      - name: run it here
-        env:
-          BARE: ${{ needs.version.outputs.bare }}
-        run: |
-          set -euo pipefail
-          bin="target/$TARGET/release/kist"
-          echo "==> $TARGET on $(uname -srm)"
-          file "$bin"
-          # The version and commit the binary prints are what the release is: a build that lost
-          # the commit (build.rs) says "unknown".
-          want="kist $BARE ($(git rev-parse --short=7 HEAD))"
-          got=$("$bin" --version)
-          if [ "$got" != "$want" ]; then
-            echo "::error::the binary says \"$got\", and this release is \"$want\"" >&2
-            exit 1
-          fi
-          "$bin" --help > /dev/null
-          if [ "$RUNNER_OS" = Linux ] && ! file "$bin" | grep -Eq 'statically linked|static-pie linked'; then
-            echo "::error::the Linux binary isn't static, so it would need this runner's glibc" >&2
-            exit 1
-          fi
-      - name: archive
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp "target/$TARGET/release/kist" dist/
-          # kist has no short name (SHORT in crates/cli/src/name.rs). The tap links 0.8's names,
-          # pinkvault and pink, to it for one release; the archives carry kist alone.
-          tar -czf "dist/$ARCHIVE" -C dist kist -C "$GITHUB_WORKSPACE" \
-            LICENSE-APACHE LICENSE-MIT README.md
-          rm dist/kist
-          # Unpacked, it runs, and its help names kist.
-          unpacked=$(mktemp -d)
-          tar -xzf "dist/$ARCHIVE" -C "$unpacked"
-          "$unpacked/kist" --version
-          case "$("$unpacked/kist" --help)" in
-            *"Usage: kist "*) ;;
-            *) echo "::error::kist --help doesn't name kist in its usage" >&2; exit 1 ;;
-          esac
-          rm -rf "$unpacked"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/build
         with:
-          name: archive-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/${{ env.ARCHIVE }}
-          retention-days: 7
-          if-no-files-found: error
+          target: ${{ matrix.target }}
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+          bare: ${{ needs.version.outputs.bare }}
+          rust: ${{ env.RUST_TOOLCHAIN }}
 
   checksums:
-    needs: [version, build]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.build.result == 'success' }}
+    needs: [version, build, our-mac, build-mac]
+    if: >-
+      ${{ !cancelled() && needs.version.result == 'success' && needs.build.result == 'success' &&
+      (needs.our-mac.outputs.result == 'ours' || needs.build-mac.result == 'success') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

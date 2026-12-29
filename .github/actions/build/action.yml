@@ -1,0 +1,85 @@
+# One release archive, built on a GitHub runner of its own platform and run there (release.yml).
+# scripts/build-mac.sh does the same for the two Mac ones on a Mac of ours.
+name: Build an archive
+description: Builds kist for one platform, runs it, and uploads the archive
+
+inputs:
+  target: { description: "Rust's name for the platform", required: true }
+  os: { description: "darwin or linux", required: true }
+  arch: { description: "arm64 or amd64", required: true }
+  bare: { description: "The version, without its v", required: true }
+  rust: { description: "The Rust to build with", required: true }
+
+runs:
+  using: composite
+  steps:
+    - name: rust
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RUST_TOOLCHAIN: ${{ inputs.rust }}
+        ARCHIVE: kist_${{ inputs.bare }}_${{ inputs.os }}_${{ inputs.arch }}.tar.gz
+      run: |
+        set -euo pipefail
+        echo "TARGET=$TARGET" >> "$GITHUB_ENV"
+        echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "$TARGET"
+        rustup default "$RUST_TOOLCHAIN"
+        if [ "$RUNNER_OS" = Linux ]; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+          # The C in the build (SQLite, ring) compiled against musl too.
+          cc_var="CC_$(printf '%s' "$TARGET" | tr - _)"
+          echo "$cc_var=musl-gcc" >> "$GITHUB_ENV"
+        fi
+    - name: build
+      shell: bash
+      run: cargo build --release --locked -p kist-cli --target "$TARGET"
+    - name: run it here
+      env:
+        BARE: ${{ inputs.bare }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        bin="target/$TARGET/release/kist"
+        echo "==> $TARGET on $(uname -srm)"
+        file "$bin"
+        # The version and commit the binary prints are what the release is: a build that lost
+        # the commit (build.rs) says "unknown".
+        want="kist $BARE ($(git rev-parse --short=7 HEAD))"
+        got=$("$bin" --version)
+        if [ "$got" != "$want" ]; then
+          echo "::error::the binary says \"$got\", and this release is \"$want\"" >&2
+          exit 1
+        fi
+        "$bin" --help > /dev/null
+        if [ "$RUNNER_OS" = Linux ] && ! file "$bin" | grep -Eq 'statically linked|static-pie linked'; then
+          echo "::error::the Linux binary isn't static, so it would need this runner's glibc" >&2
+          exit 1
+        fi
+    - name: archive
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p dist
+        cp "target/$TARGET/release/kist" dist/
+        # kist has no short name (SHORT in crates/cli/src/name.rs). The tap links 0.8's names,
+        # pinkvault and pink, to it for one release; the archives carry kist alone.
+        tar -czf "dist/$ARCHIVE" -C dist kist -C "$GITHUB_WORKSPACE" \
+          LICENSE-APACHE LICENSE-MIT README.md
+        rm dist/kist
+        # Unpacked, it runs, and its help names kist.
+        unpacked=$(mktemp -d)
+        tar -xzf "dist/$ARCHIVE" -C "$unpacked"
+        "$unpacked/kist" --version
+        case "$("$unpacked/kist" --help)" in
+          *"Usage: kist "*) ;;
+          *) echo "::error::kist --help doesn't name kist in its usage" >&2; exit 1 ;;
+        esac
+        rm -rf "$unpacked"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: archive-${{ inputs.os }}-${{ inputs.arch }}
+        path: dist/${{ env.ARCHIVE }}
+        retention-days: 7
+        if-no-files-found: error

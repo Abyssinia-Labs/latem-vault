@@ -2,8 +2,7 @@
 # the machine alone, so GitHub skips both jobs. ci.yml waits for the answer.
 #
 # It runs as the person whose Mac it is, so nothing here runs on a pull request, and the
-# machine's own config admits only main and v* tags (docs/release.md). It builds nothing that is
-# released: release.yml does that, on GitHub's machines.
+# machine's own config admits only main and v* tags (docs/release.md).
 
 name: ci (our Mac)
 

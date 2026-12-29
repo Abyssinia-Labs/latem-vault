@@ -1,0 +1,59 @@
+# A release's Mac archives, built on a Mac of ours. latem runs this and GitHub doesn't: vars.LATEM
+# is set on the machine alone. release.yml waits for the archives and signs them on GitHub: the
+# signing key never comes here.
+#
+# It runs as the person whose Mac it is, so it runs for v* tags and by hand, never for a pull
+# request, and the machine's own config admits no ref but main and v* tags (docs/release.md).
+
+name: release (our Mac)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  # Git objects hold the archives until release.yml takes them, and a check names them.
+  contents: write
+  checks: write
+
+jobs:
+  # What is published ran on its platform first. Without Rosetta this Mac can't run the Intel
+  # binary, and leaves both to GitHub's.
+  rosetta:
+    name: Look for Rosetta
+    if: vars.LATEM == 'true'
+    runs-on: [macos, arm64]
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      here: ${{ steps.look.outputs.here }}
+    steps:
+      - id: look
+        run: |
+          if arch -x86_64 /usr/bin/true; then
+            echo "here=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::this Mac has no Rosetta, so GitHub's Macs build this: softwareupdate --install-rosetta"
+          fi
+
+  build:
+    # scripts/mac-archives.sh looks for this name.
+    name: Build the Mac archives
+    needs: rosetta
+    if: needs.rosetta.outputs.here == 'true'
+    runs-on: [macos, arm64]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build, run and pack both
+        run: scripts/build-mac.sh dist
+      - name: hand them to release.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          version="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          scripts/mac-archives.sh send "$version" dist

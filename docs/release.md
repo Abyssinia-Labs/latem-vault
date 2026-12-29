@@ -47,8 +47,9 @@ Then the workflow, each job gating the next:
 | Job | What it does |
 |---|---|
 | `version` | Refuses a tag that isn't `vMAJOR.MINOR.PATCH`, isn't the version in `Cargo.toml`, or isn't on `main` |
-| `checks` | All of [`ci.yml`](../.github/workflows/ci.yml), on Linux and macOS, against the tagged tree. The Mac is [one of ours](#the-mac-that-checks-it) when it answers |
-| `build` | Each archive on a runner of its own platform, which then runs it: `--version` must print the release's version and commit, and a Linux binary must be static |
+| `checks` | All of [`ci.yml`](../.github/workflows/ci.yml), on Linux and macOS, against the tagged tree. The Mac is [one of ours](#our-mac) when it answers |
+| `our-mac` | Takes the two Mac archives from [our Mac](#our-mac), if it built them, and checks them against their sha256 |
+| `build`, `build-mac` | Each other archive on a runner of its own platform, which then runs it: `--version` must print the release's version and commit, and a Linux binary must be static |
 | `checksums` | The manifest, checked with `sha256sum -c` |
 | `sign` | minisign over the manifest, then verifies the signature against the committed `kist.pub` |
 | `publish` | `gh release create`, with the notes file and a block saying how to check a download |
@@ -59,24 +60,32 @@ The tap's `bump-kist` workflow checks for a new release hourly. It verifies the 
 gh workflow run bump-kist.yml -R Abyssinia-Labs/homebrew-tap
 ```
 
-## The Mac that checks it
+## Our Mac
 
-What lands on `main`, and each tag, is checked on a Mac of ours: latem runs [`ci-mac.yml`](../.github/workflows/ci-mac.yml) there. With no answer in ten minutes GitHub's Mac runs the same checks. A Mac that says no stops the release. Ours only checks: every archive is built on GitHub's machines.
+GitHub's Macs can take hours to come, so a Mac of ours does their work, through latem:
+
+- [`ci-mac.yml`](../.github/workflows/ci-mac.yml) checks what lands on `main`, and each tag.
+- [`release-mac.yml`](../.github/workflows/release-mac.yml) builds the two Mac archives for a tag. [`scripts/build-mac.sh`](../scripts/build-mac.sh) clones the commit to a new folder, gets Rust and the crates anew, builds, runs both binaries, and removes it all. [`scripts/mac-archives.sh`](../scripts/mac-archives.sh) hands them over as git objects, and a check on the commit names their sha256.
+
+With no answer in ten minutes GitHub's Macs do the same. A Mac that says no stops the release. The signing key stays on GitHub: the Mac never has it.
+
+**What that trusts.** GitHub's runners are new for every job and this Mac isn't: whoever controls it can change what is signed as a Mac release. Nothing compares its archives with another machine's, but they can be checked afterwards: `scripts/build-mac.sh` makes the same files again from the same commit, on a Mac with the same Xcode.
 
 A Mac is set up for it once:
 
 ```sh
+softwareupdate --install-rosetta          # to run the Intel binary before it is published
 latem repo add Abyssinia-Labs/latem-vault --allowed-refs 'main,refs/tags/v*'
 latem vars set --repo latem-vault LATEM true
 ```
 
-Then turn on `ci-mac.yml`, and only that one, for the repository in latem. Give `--allowed-refs` as it is here: without it the machine also takes pull requests, and in a public repository those are anyone's code.
+Then turn on `ci-mac.yml` and `release-mac.yml`, and only those two, for the repository in latem. Give `--allowed-refs` as it is here: without it the machine also takes pull requests, and in a public repository those are anyone's code.
 
-It needs the Rust that `ci.yml` pins. When Homebrew has moved the Mac to a newer one, GitHub's Mac takes over, until the pin moves too, in `ci.yml` and `release.yml`.
+The checks need the Rust that `ci.yml` pins. When Homebrew has moved the Mac to a newer one, GitHub's Mac takes them over, until the pin moves too, in `ci.yml` and `release.yml`. The archives always get the pinned one. Without Rosetta, GitHub's Macs build them.
 
 ## Rehearsing
 
-`gh workflow run release.yml -R Abyssinia-Labs/latem-vault` runs `checks`, `build` and `checksums` on `main` and publishes nothing. Do it after changing the workflow and before the next tag.
+`gh workflow run release.yml -R Abyssinia-Labs/latem-vault` runs everything up to `checksums` on `main` and publishes nothing. Start `release-mac.yml` on `main` in latem beside it, or GitHub's Macs build the Mac archives after ten minutes. Do it after changing the workflow and before the next tag.
 
 ## When it goes wrong
 

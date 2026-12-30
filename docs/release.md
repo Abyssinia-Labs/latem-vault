@@ -64,7 +64,7 @@ gh workflow run bump-kist.yml -R Abyssinia-Labs/homebrew-tap
 
 GitHub's Macs can take hours to come, so a Mac of ours does their work, through latem:
 
-- [`ci-mac.yml`](../.github/workflows/ci-mac.yml) checks what lands on `main`, and each tag.
+- [`ci-mac.yml`](../.github/workflows/ci-mac.yml) checks what lands on `main`, and each tag. [`scripts/ci-mac.sh`](../scripts/ci-mac.sh) gets the Rust that `ci.yml` pins for it, and removes it again.
 - [`release-mac.yml`](../.github/workflows/release-mac.yml) builds the two Mac archives for a tag. [`scripts/build-mac.sh`](../scripts/build-mac.sh) clones the commit to a new folder, gets Rust and the crates anew, builds, runs both binaries, and removes it all. [`scripts/mac-archives.sh`](../scripts/mac-archives.sh) hands them over as git objects, and a check on the commit names their sha256.
 
 With no answer in ten minutes GitHub's Macs do the same. A Mac that says no stops the release. The signing key stays on GitHub: the Mac never has it.
@@ -81,7 +81,9 @@ latem vars set --repo latem-vault LATEM true
 
 Then turn on `ci-mac.yml` and `release-mac.yml`, and only those two, for the repository in latem. Give `--allowed-refs` as it is here: without it the machine also takes pull requests, and in a public repository those are anyone's code.
 
-The checks need the Rust that `ci.yml` pins. When Homebrew has moved the Mac to a newer one, GitHub's Mac takes them over, until the pin moves too, in `ci.yml` and `release.yml`. The archives always get the pinned one. Without Rosetta, GitHub's Macs build them.
+The Mac needs no Rust of its own, and one that it has is neither used nor changed. Without Rosetta, GitHub's Macs build the archives.
+
+With more than one Mac, latem gives each job to the least busy one, so set all of them up alike. One without Rosetta could be given a build after another one was asked whether it has it.
 
 ## Rehearsing
 

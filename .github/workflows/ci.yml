@@ -29,8 +29,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The Rust the Mac runs, so a lint that a newer clippy adds fails nowhere until both move
-  # together. Change it with the Mac's.
+  # The Rust that checks everywhere, on our Macs too (scripts/ci-mac.sh gets it), so a lint that
+  # a newer clippy adds fails nowhere until this moves. Change it with release.yml's.
   RUST_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
 

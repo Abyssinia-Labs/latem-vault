@@ -19,7 +19,7 @@ while :; do
     --jq '[.check_runs[] | select(.app.id == '"$app"')] | sort_by(.id) | last // empty
           | [.status, .conclusion // "", .html_url // ""] | join(" ")') || found=""
   read -r status conclusion url <<<"${found:-none} "
-  # Skipped is a Mac that left it to GitHub's, as when it has another Rust (ci-mac.yml).
+  # Skipped is a Mac that left it to GitHub's, as one without vars.LATEM does (ci-mac.yml).
   if [ "$status" = completed ] && [ "$conclusion" != skipped ]; then
     if [ "$conclusion" = success ]; then
       echo "A Mac of ours checked it: $url"

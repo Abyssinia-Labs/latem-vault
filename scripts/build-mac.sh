@@ -29,14 +29,6 @@ work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/home"
 
-# rustup's installer, by its checksum. It gets Rust as GitHub's runners do.
-rustup=1.29.4
-sha256=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
-curl -fsS --max-time 120 -o "$work/rustup-init" \
-  "https://static.rust-lang.org/rustup/archive/$rustup/aarch64-apple-darwin/rustup-init"
-echo "$sha256  $work/rustup-init" | shasum -a 256 -c -
-chmod +x "$work/rustup-init"
-
 git clone -q "$repo" "$work/src"
 commit=$(git -C "$repo" rev-parse HEAD)
 git -C "$work/src" checkout -q --detach "$commit"
@@ -49,8 +41,7 @@ clean() {
     CARGO_HOME="$work/cargo" RUSTUP_HOME="$work/rustup" CARGO_TERM_COLOR=never \
     RUSTFLAGS="--remap-path-prefix=$work=/kist" CFLAGS="-ffile-prefix-map=$work=/kist" "$@"
 }
-clean "$work/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain "$rust" \
-  --target aarch64-apple-darwin --target x86_64-apple-darwin
+clean scripts/get-rust.sh "$rust" --target aarch64-apple-darwin --target x86_64-apple-darwin
 clean rustc --version
 
 pack() {

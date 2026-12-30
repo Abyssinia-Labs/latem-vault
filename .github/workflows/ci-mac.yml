@@ -1,5 +1,5 @@
 # ci.yml's macOS checks on a Mac of ours, run by latem and not by GitHub: vars.LATEM is set on
-# the machine alone, so GitHub skips both jobs. ci.yml waits for the answer.
+# the machine alone, so GitHub skips the job. ci.yml waits for the answer.
 #
 # It runs as the person whose Mac it is, so nothing here runs on a pull request, and the
 # machine's own config admits only main and v* tags (docs/release.md).
@@ -19,32 +19,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # A newer Rust has other lints, and Homebrew moves this Mac's by itself. Then this Mac leaves
-  # the checks to GitHub's, instead of failing them.
-  rust:
-    name: Compare this Mac's Rust
-    if: vars.LATEM == 'true'
-    runs-on: [macos, arm64]
-    timeout-minutes: 5
-    outputs:
-      same: ${{ steps.compare.outputs.same }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: compare
-        run: |
-          pinned=$(sed -n 's/^  RUST_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
-          here=$(rustc --version | cut -d' ' -f2)
-          if [ "$here" = "$pinned" ]; then
-            echo "same=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::this Mac has Rust $here and ci.yml pins $pinned, so GitHub's Mac checks this"
-          fi
-
   check:
     # scripts/await-our-mac.sh looks for this name.
     name: Check on a Mac of ours
-    needs: rust
-    if: needs.rust.outputs.same == 'true'
+    if: vars.LATEM == 'true'
     runs-on: [macos, arm64]
     timeout-minutes: 30
     steps:
@@ -54,4 +32,4 @@ jobs:
         # runner. The linux job runs the tests that need it.
         env:
           KIST_CI_NO_MULTICAST: "1"
-        run: scripts/ci.sh macos
+        run: scripts/ci-mac.sh

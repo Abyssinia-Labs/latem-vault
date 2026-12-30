@@ -19,6 +19,6 @@ curl -fsS --retry 3 --max-time 120 -o "$work/rustup-init" \
 echo "$sha256  $work/rustup-init" | shasum -a 256 -c -
 chmod +x "$work/rustup-init"
 
-# The Mac may have a Rust of its own, and rustup-init stops at one unless it is told not to look.
-RUSTUP_INIT_SKIP_PATH_CHECK=yes "$work/rustup-init" -y -q --no-modify-path --profile minimal \
+# With -y it says "cannot install while Rust is installed" on a Mac that has one, and goes on.
+"$work/rustup-init" -y -q --no-modify-path --profile minimal \
   --default-toolchain "$version" "$@"

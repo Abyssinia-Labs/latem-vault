@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 rust=$(sed -n 's/^  RUST_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/ci.yml)
 
 work=$(mktemp -d)
+# Without the symlink in /var, which a crate's path to its own files doesn't survive.
+work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 # In front of the Mac's own, whose cargo fmt and cargo clippy would be of another Rust.
 export CARGO_HOME="$work/cargo" RUSTUP_HOME="$work/rustup" PATH="$work/cargo/bin:$PATH"
